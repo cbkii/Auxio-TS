@@ -61,6 +61,46 @@ class Android10CompatibilitySmokeTest {
     }
 
     @Test
+    fun retiredPreparationColdEntryFinishes() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val retired =
+            Intent("org.oxycblt.auxio.action.PREPARE_HOME")
+                .setClass(context, MainActivity::class.java)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
+        ActivityScenario.launch<MainActivity>(retired).use { scenario ->
+            assertEquals(Lifecycle.State.DESTROYED, scenario.state)
+        }
+    }
+
+    @Test
+    fun retiredPreparationIntentCannotReplaceWarmMainActivityIntent() {
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        val context = instrumentation.targetContext
+        val original = Intent(Intent.ACTION_MAIN).setClass(context, MainActivity::class.java)
+        ActivityScenario.launch<MainActivity>(original).use { scenario ->
+            val prior = AtomicReference<Intent>()
+            scenario.onActivity { activity ->
+                prior.set(activity.intent)
+                // Deliver the actual callback synchronously on the Activity main thread;
+                // do not pass on the strength of an undelivered asynchronous start request.
+                instrumentation.callActivityOnNewIntent(
+                    activity,
+                    Intent("org.oxycblt.auxio.action.PREPARE_HOME")
+                        .setClass(activity, MainActivity::class.java),
+                )
+            }
+            instrumentation.waitForIdleSync()
+            scenario.onActivity { activity ->
+                assertTrue(
+                    "Retired preparation replaced the warm intent",
+                    prior.get() === activity.intent,
+                )
+                assertFalse(activity.isFinishing)
+            }
+        }
+    }
+
+    @Test
     fun exactTopwayLauncherAliasTargetsAndResumesMainActivity() {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val alias = ComponentName(context.packageName, TOPWAY_MUSIC_ACTIVITY)
