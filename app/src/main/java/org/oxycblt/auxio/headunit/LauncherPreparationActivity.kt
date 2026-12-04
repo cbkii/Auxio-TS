@@ -34,7 +34,10 @@ class LauncherPreparationActivity : Activity() {
         val until = intent.getLongExtra(EXTRA_UNTIL, -1L)
         try {
             if (savedInstanceState != null || until <= now || until - now > 12_000L) {
-                android.util.Log.i("TS18Browser", "phase=prepare-entry outcome=invalid-deadline-or-recreation elapsedMs=$now")
+                android.util.Log.i(
+                    "TS18Browser",
+                    "phase=prepare-entry outcome=invalid-deadline-or-recreation elapsedMs=$now",
+                )
                 return
             }
             // Only the existing service; never the ordinary launcher alias or autoplay.
@@ -59,9 +62,17 @@ class LauncherPreparationActivity : Activity() {
                 "phase=prepare-service-request accepted=${receipt != null} elapsedMs=${SystemClock.elapsedRealtime()}",
             )
         } catch (error: IllegalStateException) {
-            android.util.Log.w("TS18Browser", "phase=prepare-service-request outcome=state-refused", error)
+            android.util.Log.w(
+                "TS18Browser",
+                "phase=prepare-service-request outcome=state-refused",
+                error,
+            )
         } catch (error: SecurityException) {
-            android.util.Log.w("TS18Browser", "phase=prepare-service-request outcome=security-refused", error)
+            android.util.Log.w(
+                "TS18Browser",
+                "phase=prepare-service-request outcome=security-refused",
+                error,
+            )
         } finally {
             finish()
         }
