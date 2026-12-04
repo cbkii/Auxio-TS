@@ -31,29 +31,40 @@ class LauncherPreparationActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         val now = SystemClock.elapsedRealtime()
-        val until = intent.getLongExtra(EXTRA_UNTIL, now + 10_000L)
-        if (until <= now) {
-            android.util.Log.i("TS18Browser", "phase=prepare-entry outcome=expired elapsedMs=$now")
-            finish()
-            return
-        }
-        // The already-authorised preparation entry starts only the existing service from
-        // our own Activity UID. MainActivity/Compose, browsing and autoplay are unnecessary.
-        android.util.Log.i(
-            "TS18Browser",
-            "phase=prepare-entry pid=${android.os.Process.myPid()} uid=${android.os.Process.myUid()} elapsedMs=$now until=$until",
-        )
-        val receipt =
-            startService(
-                Intent(this, TopwayServiceBridge.resolveCompatServiceClass(AuxioService::class.java))
-                    .setAction(AuxioService.ACTION_START)
-                    .putExtra(AuxioService.INTENT_KEY_START_ID, IntegerTable.START_ID_BACKGROUND_READY)
+        val until = intent.getLongExtra(EXTRA_UNTIL, -1L)
+        try {
+            if (savedInstanceState != null || until <= now || until - now > 12_000L) {
+                android.util.Log.i("TS18Browser", "phase=prepare-entry outcome=invalid-deadline-or-recreation elapsedMs=$now")
+                return
+            }
+            // Only the existing service; never the ordinary launcher alias or autoplay.
+            android.util.Log.i(
+                "TS18Browser",
+                "phase=prepare-entry pid=${android.os.Process.myPid()} uid=${android.os.Process.myUid()} elapsedMs=$now until=$until",
             )
-        android.util.Log.i(
-            "TS18Browser",
-            "phase=prepare-service-request accepted=${receipt != null} elapsedMs=${SystemClock.elapsedRealtime()}",
-        )
-        finish()
+            val receipt =
+                startService(
+                    Intent(
+                            this,
+                            TopwayServiceBridge.resolveCompatServiceClass(AuxioService::class.java),
+                        )
+                        .setAction(AuxioService.ACTION_START)
+                        .putExtra(
+                            AuxioService.INTENT_KEY_START_ID,
+                            IntegerTable.START_ID_BACKGROUND_READY,
+                        )
+                )
+            android.util.Log.i(
+                "TS18Browser",
+                "phase=prepare-service-request accepted=${receipt != null} elapsedMs=${SystemClock.elapsedRealtime()}",
+            )
+        } catch (error: IllegalStateException) {
+            android.util.Log.w("TS18Browser", "phase=prepare-service-request outcome=state-refused", error)
+        } catch (error: SecurityException) {
+            android.util.Log.w("TS18Browser", "phase=prepare-service-request outcome=security-refused", error)
+        } finally {
+            finish()
+        }
     }
 
     companion object {

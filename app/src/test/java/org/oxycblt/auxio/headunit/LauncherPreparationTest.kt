@@ -38,7 +38,7 @@ class LauncherPreparationTest {
             Intent()
                 .putExtra(
                     LauncherPreparationActivity.EXTRA_UNTIL,
-                    SystemClock.elapsedRealtime() + 60_000L,
+                    SystemClock.elapsedRealtime() + 10_000L,
                 )
         val controller =
             Robolectric.buildActivity(LauncherPreparationActivity::class.java, intent).create()
@@ -68,4 +68,23 @@ class LauncherPreparationTest {
         assertNull(shadowOf(controller.get()).nextStartedService)
         controller.destroy()
     }
+
+    @Test
+    fun missingOrOverlongDeadlineCannotManufactureAuthority() {
+        for (intent in listOf(
+            Intent(),
+            Intent()
+                .putExtra(
+                    LauncherPreparationActivity.EXTRA_UNTIL,
+                    SystemClock.elapsedRealtime() + 60_000L,
+                ),
+        )) {
+            val controller =
+                Robolectric.buildActivity(LauncherPreparationActivity::class.java, intent).create()
+            assertTrue(controller.get().isFinishing)
+            assertNull(shadowOf(controller.get()).nextStartedService)
+            controller.destroy()
+        }
+    }
+
 }
