@@ -9,7 +9,7 @@ items; four Previous entries reportedly recorded indices 30, 31, 31 and 33 witho
 positions. The original v3.5.0 boot ID, log path, APK hash and exact source are not established
 here; do not treat this report as byte-verified evidence or proof of rewind semantics.
 
-**Later byte-matched capture (distinct from the above and from the synthetic queue fixture):**
+**Observed in the private owner-provided archive (not independently verifiable from this checkout; distinct from the historical report and synthetic queue fixture):**
 private owner archive `TS18-Validation-v3.6.0.zip`, folder
 `boot-2-b5089ec0-09c9-4133-8880-35d7ed7d42c7`, `APK-MATCH.tsv` identifies Auxio
 `08c78a7baefac234eb1ff68771f6e13ef6c0a088` with observed base APK SHA-256
@@ -21,8 +21,10 @@ is independently synthetic.
 
 Retired PREPARE_HOME: the runtime-hardening contract gate checks both actual entry bodies
 for early rejection before service/scan/playback/intent replacement. The API29 smoke test
-also delivers the retired action to a warm MainActivity and verifies that its launch intent
-and Activity survive. A full cold Activity integration assertion remains outstanding.
+also exercises a cold Activity that must finish and delivers the retired action synchronously
+to a warm MainActivity, checking that its launch intent and Activity survive. Structural
+dominance checks cover the service/scan/route/deferred-call boundaries; these tests do not
+measure actual playback or sound. Final-head qualification remains required.
 
 This matrix maps the remediation plan's Music issues to maintained checks. A named test is
 coverage, not a passed result for a new source head. Run the matching checks at that head;
