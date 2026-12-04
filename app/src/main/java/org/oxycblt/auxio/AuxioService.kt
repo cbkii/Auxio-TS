@@ -68,13 +68,19 @@ open class AuxioService :
         PerfTimer.trace("AuxioService.onCreate") {
             Ts18FirstAudioLatency.mark("service_on_create")
             super.onCreate()
-            android.util.Log.i("TS18Browser", "phase=create service=${javaClass.name}")
+            android.util.Log.i(
+                "TS18Browser",
+                "phase=create service=${javaClass.name} pid=${android.os.Process.myPid()} uid=${android.os.Process.myUid()} elapsedMs=${android.os.SystemClock.elapsedRealtime()}",
+            )
             isForeground = false
             startupForegroundActive = false
             playbackFragment = playbackFragmentFactory.create(this, this)
             musicFragment = musicFragmentFactory.create(this, this, this)
             sessionToken = playbackFragment.attach()
-            android.util.Log.i("TS18Browser", "phase=token ready=${sessionToken != null}")
+            android.util.Log.i(
+                "TS18Browser",
+                "phase=token ready=${sessionToken != null} pid=${android.os.Process.myPid()} elapsedMs=${android.os.SystemClock.elapsedRealtime()}",
+            )
             musicFragment.attach()
             topwayCommandServiceClient.attach(this::class.java)
             Timber.d("Service Created")
@@ -101,7 +107,7 @@ open class AuxioService :
         val binder = super.onBind(intent)
         android.util.Log.i(
             "TS18Browser",
-            "phase=bind service=${javaClass.name} action=${intent.action} binder=${binder != null} token=${sessionToken != null}",
+            "phase=bind service=${javaClass.name} action=${intent.action} binder=${binder != null} token=${sessionToken != null} pid=${android.os.Process.myPid()} elapsedMs=${android.os.SystemClock.elapsedRealtime()}",
         )
         onHandleForeground(intent, allowTrustedUserVisible = false)
         return binder
@@ -169,10 +175,6 @@ open class AuxioService :
         clientUid: Int,
         rootHints: Bundle?,
     ): BrowserRoot? {
-        android.util.Log.i(
-            "TS18Browser",
-            "phase=root client=$clientPackageName uid=$clientUid token=${sessionToken != null}",
-        )
         if (
             clientUid < 0 ||
                 clientPackageName.isBlank() ||
@@ -180,9 +182,18 @@ open class AuxioService :
                 clientPackageName.any(Char::isISOControl)
         ) {
             Timber.w("Rejecting malformed MediaBrowser client identity")
+            android.util.Log.i(
+                "TS18Browser",
+                "phase=root-rejected uid=$clientUid reason=malformed-identity elapsedMs=${android.os.SystemClock.elapsedRealtime()}",
+            )
             return null
         }
-        return musicFragment.getRoot()
+        val root = musicFragment.getRoot()
+        android.util.Log.i(
+            "TS18Browser",
+            "phase=root client=$clientPackageName uid=$clientUid token=${sessionToken != null} accepted=${root != null} pid=${android.os.Process.myPid()} elapsedMs=${android.os.SystemClock.elapsedRealtime()}",
+        )
+        return root
     }
 
     override fun onLoadItem(itemId: String, result: Result<MediaItem>) {
