@@ -296,6 +296,44 @@ class LauncherMediaSessionContractTest {
         assertSessionProgression(false, false, PlaybackState.STATE_PAUSED)
     }
 
+    @Test
+    fun `buffer transitions keep Pause controls and metadata while publishing every state`() {
+        raw = rawTrack()
+        holder.onRawPlaybackMetadataChanged(raw)
+        val output = publication()
+        val metadataCount = output.metadataCount
+        val paused = holder.notification.contentRevision
+        assertSessionProgression(true, false, PlaybackState.STATE_BUFFERING)
+        val playing = holder.notification.contentRevision
+        assertTrue(playing != paused)
+        raw = rawTrack().copy(positionMs = 1200L, isPlaying = true)
+        holder.onRawPlaybackMetadataChanged(raw)
+        assertSessionProgression(true, true, PlaybackState.STATE_PLAYING)
+        assertSessionProgression(true, false, PlaybackState.STATE_BUFFERING)
+        assertEquals(playing, holder.notification.contentRevision)
+        assertEquals(metadataCount, output.metadataCount)
+        assertSessionProgression(false, false, PlaybackState.STATE_PAUSED)
+        assertTrue(playing != holder.notification.contentRevision)
+        raw = rawTrack().copy(title = "Corrected title")
+        holder.onRawPlaybackMetadataChanged(raw)
+        assertEquals(metadataCount + 1, output.metadataCount)
+        assertEquals(
+            "Corrected title",
+            publishedMetadata().getString(MediaMetadataCompat.METADATA_KEY_TITLE),
+        )
+    }
+
+    @Test
+    fun `one primitive window change publishes one session state`() {
+        raw = rawTrack()
+        holder.onRawPlaybackMetadataChanged(raw)
+        val output = publication()
+        val before = output.stateCount
+        holder.onQueueWindowChanged(null)
+        assertEquals(before + 1, output.stateCount)
+        assertRawQueue()
+    }
+
     private fun assertSessionProgression(desired: Boolean, advancing: Boolean, expected: Int) {
         progression = Progression.from(desired, advancing, 1200L)
         holder.onProgressionChanged(progression)
@@ -404,6 +442,12 @@ class MetadataPublishingSession : ShadowMediaSession() {
     var publishedQueue: List<MediaSession.QueueItem>? = null
         private set
 
+    var stateCount = 0
+        private set
+
+    var metadataCount = 0
+        private set
+
     var publishedState: PlaybackState? = null
         private set
 
@@ -414,11 +458,13 @@ class MetadataPublishingSession : ShadowMediaSession() {
 
     @Implementation
     protected fun setPlaybackState(state: PlaybackState?) {
+        stateCount++
         publishedState = state
     }
 
     @Implementation
     protected fun setMetadata(metadata: MediaMetadata?) {
+        metadataCount++
         publishedMetadata = metadata
     }
 }

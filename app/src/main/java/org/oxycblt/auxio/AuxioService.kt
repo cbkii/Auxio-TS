@@ -62,6 +62,7 @@ open class AuxioService :
     private val startupForegroundNotification by
         lazy(LazyThreadSafetyMode.NONE) { PlaybackStartupNotification(this) }
     private var startupForegroundActive = false
+    private var publishedMediaRevision: Long? = null
 
     @SuppressLint("WrongConstant")
     override fun onCreate() {
@@ -131,6 +132,7 @@ open class AuxioService :
         val notification = startupForegroundNotification
         PlaybackNotificationChannel.markPublicationRequested()
         startForeground(notification.code, notification.build())
+        publishedMediaRevision = null
         startupForegroundActive = true
         isForeground = true
         journal.log(
@@ -254,39 +256,52 @@ open class AuxioService :
     private fun isValidMediaId(value: String): Boolean =
         value.length <= MAX_MEDIA_ID_LENGTH && value.isNotBlank() && value.none(Char::isISOControl)
 
+    private fun publishMedia(notification: ForegroundServiceNotification) {
+        // The sole session holder owns one builder per service. Only reuse a successful
+        // publication while that media notification still owns the foreground.
+        val revision = notification.contentRevision
+        if (
+            isForeground &&
+                !startupForegroundActive &&
+                revision != null &&
+                revision == publishedMediaRevision
+        ) {
+            return
+        }
+        PlaybackNotificationChannel.markPublicationRequested()
+        startForeground(notification.code, notification.build())
+        publishedMediaRevision = revision
+        startupForegroundActive = false
+        isForeground = true
+    }
+
     override fun updateForeground(change: ForegroundListener.Change) {
         val mediaNotification = playbackFragment.notification
         if (mediaNotification != null) {
-            if (change == ForegroundListener.Change.MEDIA_SESSION || startupForegroundActive) {
-                PlaybackNotificationChannel.markPublicationRequested()
-                startForeground(mediaNotification.code, mediaNotification.build())
-                startupForegroundActive = false
+            if (
+                change == ForegroundListener.Change.MEDIA_SESSION ||
+                    startupForegroundActive ||
+                    publishedMediaRevision == null
+            ) {
+                publishMedia(mediaNotification)
             }
-            // Nothing changed, but don't show anything music related since we can always
-            // index during playback.
-            isForeground = true
         } else {
+            publishedMediaRevision = null
             musicFragment.createNotification { indexNotification ->
                 // Notification creation is asynchronous. Re-check playback authority before
                 // applying the result so a late indexing callback cannot remove or replace a
                 // media notification that became authoritative in the meantime.
                 val currentMediaNotification = playbackFragment.notification
                 when {
-                    currentMediaNotification != null -> {
-                        PlaybackNotificationChannel.markPublicationRequested()
-                        startForeground(
-                            currentMediaNotification.code,
-                            currentMediaNotification.build(),
-                        )
-                        startupForegroundActive = false
-                        isForeground = true
-                    }
+                    currentMediaNotification != null -> publishMedia(currentMediaNotification)
                     indexNotification != null -> {
+                        publishedMediaRevision = null
                         startForeground(indexNotification.code, indexNotification.build())
                         startupForegroundActive = false
                         isForeground = true
                     }
                     else -> {
+                        publishedMediaRevision = null
                         ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
                         startupForegroundActive = false
                         isForeground = false
@@ -358,6 +373,10 @@ abstract class ForegroundServiceNotification(context: Context, info: ChannelInfo
      * @see NotificationManagerCompat.notify
      */
     abstract val code: Int
+
+    /** Null means the builder does not track its visible changes. Always publish it. */
+    open val contentRevision: Long?
+        get() = null
 
     /**
      * Reduced representation of a [NotificationChannelCompat].

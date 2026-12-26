@@ -49,6 +49,7 @@ import org.oxycblt.auxio.IntegerTable
 import org.oxycblt.auxio.R
 import org.oxycblt.auxio.diagnostics.DiagnosticJournal
 import org.oxycblt.auxio.headunit.compat.HeadUnitMetadataPolicy
+import org.oxycblt.auxio.headunit.compat.HeadUnitMetadataSnapshot
 import org.oxycblt.auxio.headunit.topway.LauncherIntegrationTelemetry
 import org.oxycblt.auxio.headunit.topway.TopwayLauncherIntegrationCoordinator
 import org.oxycblt.auxio.headunit.topway.TopwayServiceBridge
@@ -140,6 +141,8 @@ private constructor(
         get() = mediaSession.sessionToken
 
     private val artworkRequestToken = AtomicLong()
+    private var publishedRaw: HeadUnitMetadataSnapshot? = null
+    private var publishedRawParent: String? = null
 
     private val _notification =
         PlaybackNotification(context, mediaSession.sessionToken, canonicalServiceClass) {
@@ -270,7 +273,6 @@ private constructor(
 
     override fun onQueueWindowChanged(window: org.oxycblt.auxio.playback.persist.QueueWindow?) {
         updateQueue(playbackManager.queue)
-        invalidateSessionState()
         mediaSession.setShuffleMode(
             if (playbackManager.isShuffled) PlaybackStateCompat.SHUFFLE_MODE_ALL
             else PlaybackStateCompat.SHUFFLE_MODE_NONE
@@ -280,7 +282,6 @@ private constructor(
 
     override fun onQueueReordered(queue: List<Song>, index: Int, isShuffled: Boolean) {
         updateQueue(queue)
-        invalidateSessionState()
         mediaSession.setShuffleMode(
             if (isShuffled) {
                 PlaybackStateCompat.SHUFFLE_MODE_ALL
@@ -314,9 +315,8 @@ private constructor(
         invalidateSessionState()
         _notification.updatePlaying(playbackManager.progression.isPlaying)
         broadcastLegacyPlaybackChanged()
-        if (!bitmapProvider.isBusy) {
-            foregroundListener.updateForeground(ForegroundListener.Change.MEDIA_SESSION)
-        }
+        // A new transport action cannot wait for artwork. The service skips unchanged content.
+        foregroundListener.updateForeground(ForegroundListener.Change.MEDIA_SESSION)
     }
 
     override fun onRawPlaybackMetadataChanged(metadata: RawPlaybackMetadata?) {
@@ -372,6 +372,7 @@ private constructor(
     private fun updateMediaMetadata(song: Song?, parent: MusicParent?) {
         PerfTimer.trace("MediaSessionHolder.updateMediaMetadata") {
             L.d("Updating media metadata to $song with $parent")
+            if (song != null || playbackManager.rawPlaybackMetadata == null) publishedRaw = null
             val requestToken = artworkRequestToken.incrementAndGet()
             if (song == null) {
                 // Index/queue acknowledgements can precede rich Song hydration. The primitive
@@ -530,8 +531,8 @@ private constructor(
 
     private fun updateRawMediaMetadata(metadata: RawPlaybackMetadata) {
         PerfTimer.trace("MediaSessionHolder.updateRawMediaMetadata") {
-            L.d("Updating raw TS18 media metadata to $metadata")
-            artworkRequestToken.incrementAndGet()
+            // Position, desired play and save time change on decoder events. Only the
+            // displayed fields and source identity belong to the metadata publication.
             val metadataSnapshot =
                 HeadUnitMetadataPolicy.fromRaw(
                     title = metadata.displayTitle,
@@ -545,10 +546,17 @@ private constructor(
                     hasArtwork = false,
                 )
                     ?: run {
+                        publishedRaw = null
+                        artworkRequestToken.incrementAndGet()
+                        bitmapProvider.release()
                         mediaSession.setMetadata(emptyMetadata)
                         _notification.updateMetadata(emptyMetadata)
                         return
                     }
+            val parent = context.getString(R.string.lbl_all_songs)
+            if (metadataSnapshot == publishedRaw && parent == publishedRawParent) return
+            artworkRequestToken.incrementAndGet()
+            bitmapProvider.release()
             val rawSessionMetadata =
                 MediaMetadataCompat.Builder()
                     .putText(MediaMetadataCompat.METADATA_KEY_TITLE, metadataSnapshot.displayTitle)
@@ -577,13 +585,12 @@ private constructor(
                         metadataSnapshot.mediaUri,
                     )
                     .putLong(MediaMetadataCompat.METADATA_KEY_DURATION, metadataSnapshot.durationMs)
-                    .putText(
-                        PlaybackNotification.KEY_PARENT,
-                        context.getString(R.string.lbl_all_songs),
-                    )
+                    .putText(PlaybackNotification.KEY_PARENT, parent)
                     .build()
             mediaSession.setMetadata(rawSessionMetadata)
             _notification.updateMetadata(rawSessionMetadata)
+            publishedRaw = metadataSnapshot
+            publishedRawParent = parent
             broadcastLegacyMetadataChanged(
                 title = metadataSnapshot.displayTitle,
                 artist = metadataSnapshot.artist,
@@ -835,12 +842,8 @@ private constructor(
     private fun invalidateNotificationActions() {
         L.d("Invalidating notification actions")
         invalidateSessionState()
-        _notification.updateRepeatMode(playbackManager.repeatMode)
-        _notification.updateShuffled(playbackManager.isShuffled)
-        if (!bitmapProvider.isBusy) {
-            L.d("Not loading a bitmap, post the notification")
-            foregroundListener.updateForeground(ForegroundListener.Change.MEDIA_SESSION)
-        }
+        _notification.updateModes(playbackManager.repeatMode, playbackManager.isShuffled)
+        foregroundListener.updateForeground(ForegroundListener.Change.MEDIA_SESSION)
     }
 
     companion object {
@@ -887,6 +890,9 @@ private class PlaybackNotification(
     private var isPlaying = false
     private var repeatMode = RepeatMode.NONE
     private var isShuffled = false
+    private var profile = profileProvider()
+    override var contentRevision: Long = 0L
+        private set
 
     init {
         setSmallIcon(R.drawable.ic_auxio_24)
@@ -904,6 +910,7 @@ private class PlaybackNotification(
         get() = IntegerTable.PLAYBACK_NOTIFICATION_CODE
 
     fun updateMetadata(metadata: MediaMetadataCompat) {
+        contentRevision++
         L.d("Updating shown metadata")
         val albumArt =
             NotificationBitmapSafety.sanitize(
@@ -932,21 +939,21 @@ private class PlaybackNotification(
     }
 
     fun updatePlaying(isPlaying: Boolean) {
-        L.d("Updating playing state: $isPlaying")
+        if (this.isPlaying == isPlaying && profile == profileProvider()) return
         this.isPlaying = isPlaying
         rebuildActions()
     }
 
-    fun updateRepeatMode(repeatMode: RepeatMode) {
-        L.d("Applying repeat mode action: $repeatMode")
+    fun updateModes(repeatMode: RepeatMode, isShuffled: Boolean) {
+        val changed = this.repeatMode != repeatMode || this.isShuffled != isShuffled
         this.repeatMode = repeatMode
-        rebuildActions()
-    }
-
-    fun updateShuffled(isShuffled: Boolean) {
-        L.d("Applying shuffle action: $isShuffled")
         this.isShuffled = isShuffled
-        rebuildActions()
+        if (
+            profile != profileProvider() ||
+                (changed && profile == PlaybackNotificationProfile.RichAuxio)
+        ) {
+            rebuildActions()
+        }
     }
 
     fun refreshProfile() {
@@ -955,8 +962,10 @@ private class PlaybackNotification(
     }
 
     private fun rebuildActions() {
+        contentRevision++
+        profile = profileProvider()
         mActions.clear()
-        when (profileProvider()) {
+        when (profile) {
             PlaybackNotificationProfile.GenericDofun -> rebuildGenericActions()
             PlaybackNotificationProfile.RichAuxio -> rebuildRichActions()
         }

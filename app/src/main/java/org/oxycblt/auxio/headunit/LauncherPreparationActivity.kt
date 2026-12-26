@@ -33,7 +33,7 @@ class LauncherPreparationActivity : Activity() {
         val now = SystemClock.elapsedRealtime()
         val until = intent.getLongExtra(EXTRA_UNTIL, -1L)
         try {
-            if (savedInstanceState != null || until <= now || until - now > 12_000L) {
+            if (savedInstanceState != null || until <= now || until - now > MAX_PREPARATION_MS) {
                 android.util.Log.i(
                     "TS18Browser",
                     "phase=prepare-entry outcome=invalid-deadline-or-recreation elapsedMs=$now",
@@ -79,6 +79,7 @@ class LauncherPreparationActivity : Activity() {
     }
 
     companion object {
+        private const val MAX_PREPARATION_MS = 12_000L
         const val EXTRA_UNTIL = "org.oxycblt.auxio.extra.PREPARE_UNTIL"
         // Old MainActivity handoffs are rejected, including tasks restored after an upgrade.
         internal const val LEGACY_ACTION = "org.oxycblt.auxio.action.PREPARE_HOME"
