@@ -19,6 +19,7 @@
 package org.oxycblt.auxio.headunit.topway
 
 import android.content.Intent
+import android.os.Bundle
 import android.os.SystemClock
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -29,17 +30,19 @@ import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import org.robolectric.annotation.LooperMode
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [29])
+@LooperMode(LooperMode.Mode.PAUSED)
 class LauncherPreparationTest {
     @Test
-    fun validPreparationStartsOnlyTheExistingBackgroundService() {
+    fun maximumPreparationWindowStartsOnlyTheExistingBackgroundService() {
         val intent =
             Intent()
                 .putExtra(
                     LauncherPreparationActivity.EXTRA_UNTIL,
-                    SystemClock.elapsedRealtime() + 10_000L,
+                    SystemClock.elapsedRealtime() + 12_000L,
                 )
         val controller =
             Robolectric.buildActivity(LauncherPreparationActivity::class.java, intent).create()
@@ -71,12 +74,29 @@ class LauncherPreparationTest {
     }
 
     @Test
+    fun recreationCannotReuseAnOtherwiseValidDeadline() {
+        val intent =
+            Intent()
+                .putExtra(
+                    LauncherPreparationActivity.EXTRA_UNTIL,
+                    SystemClock.elapsedRealtime() + 10_000L,
+                )
+        val controller =
+            Robolectric.buildActivity(LauncherPreparationActivity::class.java, intent)
+                .create(Bundle())
+        assertTrue(controller.get().isFinishing)
+        assertNull(shadowOf(controller.get()).nextStartedActivity)
+        assertNull(shadowOf(controller.get()).nextStartedService)
+        controller.destroy()
+    }
+
+    @Test
     fun missingOrOverlongDeadlineCannotManufactureAuthority() {
         val overlong =
             Intent()
                 .putExtra(
                     LauncherPreparationActivity.EXTRA_UNTIL,
-                    SystemClock.elapsedRealtime() + 60_000L,
+                    SystemClock.elapsedRealtime() + 12_001L,
                 )
         for (intent in listOf(Intent(), overlong)) {
             val controller =
