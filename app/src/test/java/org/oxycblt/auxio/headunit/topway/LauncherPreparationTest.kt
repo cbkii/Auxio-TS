@@ -16,7 +16,7 @@
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
 
-package org.oxycblt.auxio.headunit
+package org.oxycblt.auxio.headunit.topway
 
 import android.content.Intent
 import android.os.SystemClock
@@ -24,6 +24,7 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
+import org.oxycblt.auxio.headunit.LauncherPreparationActivity
 import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
@@ -81,6 +82,7 @@ class LauncherPreparationTest {
             val controller =
                 Robolectric.buildActivity(LauncherPreparationActivity::class.java, intent).create()
             assertTrue(controller.get().isFinishing)
+            assertNull(shadowOf(controller.get()).nextStartedActivity)
             assertNull(shadowOf(controller.get()).nextStartedService)
             controller.destroy()
         }
