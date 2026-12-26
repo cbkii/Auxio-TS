@@ -25,7 +25,45 @@ import org.junit.Test
 
 class AudioFocusPolicyTest {
     @Test
-    fun `duck event while playing lowers volume and remembers playback`() {
+    fun `buffering after Play ducks before output without arming resume`() {
+        val decision =
+            AudioFocusPolicy.decide(
+                AudioFocusPolicy.Event.LOSS_TRANSIENT_CAN_DUCK,
+                AudioFocusPolicy.State(),
+                isPlaying = false,
+                bufferingPlay = true,
+            )
+        assertFalse(decision.pause)
+        assertEquals(0.2f, decision.volume)
+        assertEquals(false, decision.rememberTransientPlayback)
+    }
+
+    @Test
+    fun `transient loss during committed buffering keeps play intent`() {
+        val decision =
+            AudioFocusPolicy.decide(
+                AudioFocusPolicy.Event.LOSS_TRANSIENT,
+                AudioFocusPolicy.State(),
+                isPlaying = false,
+                bufferingPlay = true,
+            )
+        assertTrue(decision.pause)
+        assertEquals(true, decision.rememberTransientPlayback)
+    }
+
+    @Test
+    fun `repeated transient loss preserves a focus pause until gain`() {
+        val decision =
+            AudioFocusPolicy.decide(
+                AudioFocusPolicy.Event.LOSS_TRANSIENT,
+                AudioFocusPolicy.State(wasPlayingBeforeTransientLoss = true),
+                isPlaying = false,
+            )
+        assertEquals(true, decision.rememberTransientPlayback)
+    }
+
+    @Test
+    fun `duck lowers volume without arming unsolicited resume`() {
         val decision =
             AudioFocusPolicy.decide(
                 AudioFocusPolicy.Event.LOSS_TRANSIENT_CAN_DUCK,
@@ -35,7 +73,7 @@ class AudioFocusPolicyTest {
 
         assertFalse(decision.pause)
         assertEquals(0.2f, decision.volume)
-        assertEquals(true, decision.rememberTransientPlayback)
+        assertEquals(false, decision.rememberTransientPlayback)
     }
 
     @Test

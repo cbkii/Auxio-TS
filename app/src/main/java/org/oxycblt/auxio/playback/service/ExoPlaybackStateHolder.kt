@@ -1716,6 +1716,9 @@ class ExoPlaybackStateHolder(
         clearHomePlay()
         transportIntentVersion += 1
         if (restoreIntentArbiter.updatePlay(playing)) {
+            if (!playing && !pauseFromAudioFocus && audioFocusState.wasPlayingBeforeTransientLoss) {
+                audioFocusState = AudioFocusPolicy.State()
+            }
             Ts18FirstAudioLatency.mark("restore_play_state_coalesced")
             return
         }
@@ -1725,21 +1728,7 @@ class ExoPlaybackStateHolder(
             return
         }
         player.playWhenReady = playing
-        if (!playing) {
-            player.volume = 1f
-            audioFocusState =
-                audioFocusState.copy(
-                    wasPlayingBeforeTransientLoss =
-                        if (pauseFromAudioFocus) {
-                            audioFocusState.wasPlayingBeforeTransientLoss
-                        } else {
-                            false
-                        }
-                )
-            if (!pauseFromAudioFocus) {
-                abandonAudioFocus()
-            }
-        }
+        if (!playing && !pauseFromAudioFocus) abandonAudioFocus()
     }
 
     override fun seekTo(positionMs: Long) {
@@ -2335,18 +2324,7 @@ class ExoPlaybackStateHolder(
             broadcastAudioEffectAction(AudioEffect.ACTION_CLOSE_AUDIO_EFFECT_CONTROL_SESSION)
             openAudioEffectSession = false
         }
-        if (!player.playWhenReady) {
-            player.volume = 1f
-            audioFocusState =
-                audioFocusState.copy(
-                    wasPlayingBeforeTransientLoss =
-                        if (pauseFromAudioFocus) {
-                            audioFocusState.wasPlayingBeforeTransientLoss
-                        } else {
-                            false
-                        }
-                )
-        }
+        if (!player.playWhenReady && !pauseFromAudioFocus) resetFocusPlayback()
     }
 
     override fun onPlaybackStateChanged(playbackState: Int) {
@@ -2465,13 +2443,21 @@ class ExoPlaybackStateHolder(
         return hasAudioFocus
     }
 
+    private fun resetFocusPlayback() {
+        if (audioFocusState.wasPlayingBeforeTransientLoss)
+            audioFocusState = AudioFocusPolicy.State()
+        if (!released && player.volume != 1f) player.volume = 1f
+    }
+
     private fun abandonAudioFocus() {
+        resetFocusPlayback()
         if (!hasAudioFocus) return
-        AudioManagerCompat.abandonAudioFocusRequest(audioManager, focusRequest)
         hasAudioFocus = false
+        AudioManagerCompat.abandonAudioFocusRequest(audioManager, focusRequest)
     }
 
     private fun onAudioFocusChanged(focusChange: Int) {
+        if (!hasAudioFocus) return
         val event =
             when (focusChange) {
                 AudioManager.AUDIOFOCUS_LOSS -> AudioFocusPolicy.Event.LOSS
@@ -2482,9 +2468,22 @@ class ExoPlaybackStateHolder(
                 else -> return
             }
 
-        val decision = AudioFocusPolicy.decide(event, audioFocusState, player.isPlaying)
+        // isPlaying is false while buffering. Only include an already committed Play,
+        // never a prepared queue or a HOME request still waiting for its deadline gate.
+        val decision =
+            AudioFocusPolicy.decide(
+                event,
+                audioFocusState,
+                player.isPlaying,
+                bufferingPlay =
+                    player.playWhenReady &&
+                        player.playbackState == Player.STATE_BUFFERING &&
+                        player.playbackSuppressionReason == Player.PLAYBACK_SUPPRESSION_REASON_NONE,
+            )
         decision.rememberTransientPlayback?.let { remember ->
-            audioFocusState = audioFocusState.copy(wasPlayingBeforeTransientLoss = remember)
+            if (remember != audioFocusState.wasPlayingBeforeTransientLoss) {
+                audioFocusState = AudioFocusPolicy.State(remember)
+            }
         }
         if (decision.pause) {
             pauseFromAudioFocus = true

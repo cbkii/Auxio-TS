@@ -39,7 +39,12 @@ object AudioFocusPolicy {
         val rememberTransientPlayback: Boolean? = null,
     )
 
-    fun decide(event: Event, state: State, isPlaying: Boolean): Decision =
+    fun decide(
+        event: Event,
+        state: State,
+        isPlaying: Boolean,
+        bufferingPlay: Boolean = false,
+    ): Decision =
         when (event) {
             Event.LOSS ->
                 Decision(pause = true, volume = NORMAL_VOLUME, rememberTransientPlayback = false)
@@ -47,14 +52,17 @@ object AudioFocusPolicy {
                 Decision(
                     pause = true,
                     volume = NORMAL_VOLUME,
-                    rememberTransientPlayback = isPlaying,
+                    // The second loss arrives after the first one already paused the player.
+                    rememberTransientPlayback =
+                        isPlaying || bufferingPlay || state.wasPlayingBeforeTransientLoss,
                 )
             Event.LOSS_TRANSIENT_CAN_DUCK ->
-                if (isPlaying) {
+                if (isPlaying || bufferingPlay) {
                     Decision(
                         pause = false,
                         volume = DUCKED_VOLUME,
-                        rememberTransientPlayback = true,
+                        // Ducking never pauses playback, so gain must only restore volume.
+                        rememberTransientPlayback = false,
                     )
                 } else {
                     Decision(pause = false, volume = NORMAL_VOLUME)
