@@ -20,6 +20,7 @@ package org.oxycblt.auxio.playback.service
 
 import android.app.Application
 import android.content.Context
+import android.media.AudioManager
 import android.net.Uri
 import android.os.Looper
 import androidx.media3.common.C
@@ -70,6 +71,7 @@ class PrimitiveTransportOwnerTest {
     private var offMainPlayerReads = 0
     private var position = 2300L
     private var playing = true
+    private var forwardFocusCommands = false
     private var prepares = 0
     private var rememberPause = true
     private var rewindWithPrev = false
@@ -97,7 +99,10 @@ class PrimitiveTransportOwnerTest {
     fun setUp() {
         val context: Context = RuntimeEnvironment.getApplication()
         val manager =
-            proxy<PlaybackStateManager> { method, _ ->
+            proxy<PlaybackStateManager> { method, args ->
+                if (forwardFocusCommands && method.name == "playing") {
+                    holder.playing(args!![0] as Boolean)
+                }
                 if (
                     method.name == "ack" &&
                         this::holder.isInitialized &&
@@ -301,6 +306,49 @@ class PrimitiveTransportOwnerTest {
     @After
     fun tearDown() {
         holder.release()
+    }
+
+    private fun focus(event: Int) {
+        ReflectionHelpers.getField<AudioManager.OnAudioFocusChangeListener>(
+                holder,
+                "focusChangeListener",
+            )
+            .onAudioFocusChange(event)
+    }
+
+    @Test
+    fun temporaryLossStopsHomeAndOrdinaryPlayUntilGain() {
+        forwardFocusCommands = true
+        ReflectionHelpers.setField(holder, "sessionOngoing", true)
+        focus(AudioManager.AUDIOFOCUS_LOSS_TRANSIENT)
+        assertFalse(playing)
+        holder.playingBefore(android.os.SystemClock.elapsedRealtime() + 5000L)
+        assertFalse(playing)
+        holder.playing(true)
+        assertFalse(playing)
+        focus(AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK)
+        holder.playingBefore(android.os.SystemClock.elapsedRealtime() + 5000L)
+        assertFalse(playing)
+        focus(AudioManager.AUDIOFOCUS_GAIN)
+        assertTrue(playing)
+        focus(AudioManager.AUDIOFOCUS_LOSS_TRANSIENT)
+        holder.playing(false)
+        focus(AudioManager.AUDIOFOCUS_GAIN)
+        assertFalse(playing)
+    }
+
+    @Test
+    fun rejectedHomeWhileAlreadySilentDoesNotStartOnGain() {
+        forwardFocusCommands = true
+        playing = false
+        ReflectionHelpers.setField(holder, "sessionOngoing", true)
+        focus(AudioManager.AUDIOFOCUS_LOSS_TRANSIENT)
+        holder.playingBefore(android.os.SystemClock.elapsedRealtime() + 5000L)
+        assertFalse(playing)
+        focus(AudioManager.AUDIOFOCUS_GAIN)
+        assertFalse(playing)
+        holder.playing(true)
+        assertTrue(playing)
     }
 
     @Test

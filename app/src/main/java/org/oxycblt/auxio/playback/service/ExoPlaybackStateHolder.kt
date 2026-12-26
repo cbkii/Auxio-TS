@@ -140,7 +140,10 @@ class ExoPlaybackStateHolder(
     private val audioManager = context.getSystemService(AudioManager::class.java)
     private val mainHandler = Handler(Looper.getMainLooper())
     private var audioFocusState = AudioFocusPolicy.State()
+    // Keep the request registered through transient loss to receive gain and accept
+    // explicit Pause. Registration alone cannot authorise a new playback commit.
     private var hasAudioFocus = false
+    private var focusInterrupted = false
     private var pauseFromAudioFocus = false
     private var rawFastResumeItem: RawFastResumeItem? = null
     private var rawFastResumeQueueDescriptor: QueueDescriptor? = null
@@ -2437,7 +2440,7 @@ class ExoPlaybackStateHolder(
     }
 
     private fun requestAudioFocus(): Boolean {
-        if (hasAudioFocus) return true
+        if (hasAudioFocus) return !focusInterrupted
         val result = AudioManagerCompat.requestAudioFocus(audioManager, focusRequest)
         hasAudioFocus = result == AudioManager.AUDIOFOCUS_REQUEST_GRANTED
         return hasAudioFocus
@@ -2453,6 +2456,7 @@ class ExoPlaybackStateHolder(
         resetFocusPlayback()
         if (!hasAudioFocus) return
         hasAudioFocus = false
+        focusInterrupted = false
         AudioManagerCompat.abandonAudioFocusRequest(audioManager, focusRequest)
     }
 
@@ -2467,6 +2471,15 @@ class ExoPlaybackStateHolder(
                 AudioManager.AUDIOFOCUS_GAIN -> AudioFocusPolicy.Event.GAIN
                 else -> return
             }
+
+        // Update before calling the manager, which can synchronously change player
+        // intent. An overlapping duck is not a grant to restart interrupted audio.
+        when (event) {
+            AudioFocusPolicy.Event.LOSS,
+            AudioFocusPolicy.Event.LOSS_TRANSIENT -> focusInterrupted = true
+            AudioFocusPolicy.Event.GAIN -> focusInterrupted = false
+            AudioFocusPolicy.Event.LOSS_TRANSIENT_CAN_DUCK -> Unit
+        }
 
         // isPlaying is false while buffering. Only include an already committed Play,
         // never a prepared queue or a HOME request still waiting for its deadline gate.
