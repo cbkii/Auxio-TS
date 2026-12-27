@@ -70,6 +70,46 @@ class IncrementalScanStoreTest {
     }
 
     @Test
+    fun `full rescan reads each unchanged Music URI once without per item ledger queries`() =
+        runBlocking {
+            val root = "/sdcard/Music"
+            val source = snapshot("v1", root)
+            val files = List(32) { cachedFile("track-$it.mp3", 1L, root) }
+            val initial = store.planScan(listOf(source), false, MetadataProfile.FULL, 1L)
+            store.beginScan(initial)
+            files.forEach { store.stage(it) }
+            store.commitScan()
+
+            val dao = db.incrementalDao()
+            var ledgerReads = 0
+            var uriReads = 0
+            val counted =
+                object : IncrementalScanDao by dao {
+                    override suspend fun sourceLedger(sourceKey: String): SourceLedgerData? {
+                        ledgerReads++
+                        return dao.sourceLedger(sourceKey)
+                    }
+
+                    override suspend fun uriState(
+                        sourceKey: String,
+                        uri: String,
+                    ): IndexedUriStateData? {
+                        uriReads++
+                        return dao.uriState(sourceKey, uri)
+                    }
+                }
+            val scan = IncrementalScanStore(db, db.readDao(), db.writeDao(), counted)
+            val cache = DBCache.from(db, scan)
+            val changed = source.copy(fingerprint = "v2")
+            scan.beginScan(scan.planScan(listOf(changed), false, MetadataProfile.FULL, 1L))
+            ledgerReads = 0
+            files.forEach { assertTrue(cache.read(it.file) is CacheResult.Hit) }
+            assertEquals(listOf(0, files.size), listOf(ledgerReads, uriReads))
+            scan.commitScan()
+            assertEquals(files.size, db.incrementalLibraryDao().songCount())
+        }
+
+    @Test
     fun `unchanged source reuses committed generation without scanning`() = runBlocking {
         val source = snapshot("fingerprint-1")
         val first = store.planScan(listOf(source), false, MetadataProfile.LEAN, 1L)
