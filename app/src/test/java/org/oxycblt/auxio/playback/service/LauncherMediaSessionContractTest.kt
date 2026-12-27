@@ -19,6 +19,8 @@
 package org.oxycblt.auxio.playback.service
 
 import android.content.Context
+import android.content.Intent
+import android.media.AudioManager
 import android.media.MediaMetadata
 import android.media.session.MediaSession
 import android.media.session.PlaybackState
@@ -44,6 +46,7 @@ import org.oxycblt.auxio.image.BitmapProvider
 import org.oxycblt.auxio.image.ImageSettingsImpl
 import org.oxycblt.auxio.list.adapter.UpdateInstructions
 import org.oxycblt.auxio.music.MusicRepository
+import org.oxycblt.auxio.playback.PlaybackSettings
 import org.oxycblt.auxio.playback.state.DeferredPlayback
 import org.oxycblt.auxio.playback.state.PlaybackCommand
 import org.oxycblt.auxio.playback.state.PlaybackStateManager
@@ -51,6 +54,8 @@ import org.oxycblt.auxio.playback.state.Progression
 import org.oxycblt.auxio.playback.state.QueueChange
 import org.oxycblt.auxio.playback.state.RawPlaybackMetadata
 import org.oxycblt.auxio.playback.state.RepeatMode
+import org.oxycblt.auxio.ui.UISettings
+import org.oxycblt.auxio.widgets.WidgetComponent
 import org.oxycblt.musikr.Album
 import org.oxycblt.musikr.Artist
 import org.oxycblt.musikr.Genre
@@ -72,6 +77,7 @@ import org.robolectric.util.ReflectionHelpers
 @Config(sdk = [29], shadows = [MetadataPublishingSession::class])
 class LauncherMediaSessionContractTest {
     private lateinit var context: Context
+    private lateinit var manager: PlaybackStateManager
     private lateinit var imageLoader: ImageLoader
     private lateinit var holder: MediaSessionHolder
     private lateinit var callback: MediaSessionInterface
@@ -87,7 +93,7 @@ class LauncherMediaSessionContractTest {
         context = ApplicationProvider.getApplicationContext()
         val journal = DiagnosticJournal()
         val telemetry = LauncherIntegrationTelemetry(context, journal)
-        val manager =
+        manager =
             proxy<PlaybackStateManager> { method, args ->
                 when (method) {
                     "getCurrentSong" -> queue.getOrNull(index)
@@ -137,6 +143,29 @@ class LauncherMediaSessionContractTest {
     fun tearDown() {
         holder.release()
         imageLoader.shutdown()
+    }
+
+    @Test
+    fun `real unplug and noisy edges pause raw playback without requiring a canonical song`() {
+        val widgets =
+            WidgetComponent.Factory(
+                    ImageSettingsImpl(context),
+                    BitmapProvider(context, imageLoader),
+                    manager,
+                    proxy<UISettings>(),
+                )
+                .create(context)
+        val receiver =
+            SystemPlaybackReceiver.Factory(manager, proxy<PlaybackSettings> { _, _ -> false })
+                .create(context, widgets) {}
+        val noisy = Intent(AudioManager.ACTION_AUDIO_BECOMING_NOISY)
+        receiver.onReceive(context, noisy)
+        assertTrue(commands.isEmpty())
+        raw = rawTrack()
+        receiver.onReceive(context, noisy)
+        receiver.onReceive(context, Intent(AudioManager.ACTION_HEADSET_PLUG).putExtra("state", 1))
+        receiver.onReceive(context, Intent(AudioManager.ACTION_HEADSET_PLUG).putExtra("state", 0))
+        assertEquals(listOf("playing" to false, "playing" to false), commands)
     }
 
     @Test

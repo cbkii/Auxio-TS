@@ -80,6 +80,8 @@ class PrimitiveTransportOwnerTest {
     private var playbackState = Player.STATE_READY
     private var effectId = 7
     private var skipsOnFailure = 0
+    private var launchAutoplay = false
+    private val fallbackDirections = mutableListOf<Boolean>()
     private var itemReads = 0
     private var shuffleOrder: ShuffleOrder? = null
     private var rememberPause = true
@@ -109,6 +111,9 @@ class PrimitiveTransportOwnerTest {
         val context: Context = RuntimeEnvironment.getApplication()
         val manager =
             proxy<PlaybackStateManager> { method, args ->
+                if (method.name == "play" && args?.lastOrNull() is Boolean) {
+                    fallbackDirections.add(args.last() as Boolean)
+                }
                 if (method.name == "next") {
                     skipsOnFailure++
                     holder.next()
@@ -129,6 +134,8 @@ class PrimitiveTransportOwnerTest {
                 when (method.name) {
                     "getRememberPause" -> rememberPause
                     "getRewindWithPrev" -> rewindWithPrev
+                    "getAutoplayOnLaunch",
+                    "getAlwaysPlayImmediately" -> launchAutoplay
                     else -> defaultValue(method)
                 }
             }
@@ -309,7 +316,9 @@ class PrimitiveTransportOwnerTest {
                 manager,
                 persistence,
                 settings,
-                proxy<PlaybackCommand.Factory>(),
+                proxy<PlaybackCommand.Factory> { method, _ ->
+                    if (method.name == "all") proxy<PlaybackCommand>() else defaultValue(method)
+                },
                 ReplayGainAudioProcessor(manager, settings),
                 proxy<MusicRepository> { method, _ ->
                     when (method.name) {
@@ -432,13 +441,30 @@ class PrimitiveTransportOwnerTest {
         val callback: () -> Unit = { ended += 1 }
         save.invoke(holder, callback)
         // Main is paused, so this newer command always precedes the callback check.
-        generation.incrementAndGet()
+        val before = generation.get()
+        ReflectionHelpers.setField(holder, "sessionOngoing", true)
+        holder.playing(false)
+        assertTrue(generation.get() > before)
         val deadline = System.currentTimeMillis() + 5000L
         while (ended == 0 && System.currentTimeMillis() < deadline) {
             shadowOf(Looper.getMainLooper()).idle()
             Thread.sleep(10L)
         }
         assertEquals(1, ended)
+    }
+
+    @Test
+    fun resolvedPauseAtLibraryFallbackTakesPrecedenceOverLaunchAutoplay() {
+        launchAutoplay = true
+        library = libraryOf(listOf(songAt(1)))
+        val arbiter = RestoreIntentArbiter()
+        val launch = org.oxycblt.auxio.playback.StartupPlaybackPolicy.restoreActionForLaunch(true)
+        arbiter.begin(launch)
+        arbiter.updatePlay(false)
+        assertTrue(holder.handleDeferred(requireNotNull(arbiter.finish().fallback)))
+        arbiter.begin(launch)
+        assertTrue(holder.handleDeferred(requireNotNull(arbiter.finish().fallback)))
+        assertEquals(listOf(false, true), fallbackDirections)
     }
 
     private fun missingTrack() =
@@ -487,6 +513,37 @@ class PrimitiveTransportOwnerTest {
         assertTrue(prepares <= 1)
         assertFalse(playing)
         assertFalse(holder.isAudioFocusHeld)
+    }
+
+    @Test
+    fun advancingAudioMaySkipOneMissingItemAndThenStopsOnTheNextFailure() {
+        ReflectionHelpers.setField(holder, "advancingAudioSinceError", true)
+        playbackState = Player.STATE_IDLE
+        holder.onPlayerError(missingTrack())
+        assertEquals(1, skipsOnFailure)
+        assertEquals(1, prepares)
+        assertEquals(1, index)
+        assertTrue(playing)
+        holder.onPlayerError(missingTrack())
+        assertEquals(1, skipsOnFailure)
+        assertEquals(1, prepares)
+        assertFalse(playing)
+        assertFalse(holder.isAudioFocusHeld)
+    }
+
+    @Test
+    fun homeRetryReopensIdleItemWithoutFocusUntilTheDecoderIsReady() {
+        playing = false
+        playbackState = Player.STATE_IDLE
+        ReflectionHelpers.setField(holder, "hasAudioFocus", false)
+        holder.playingBefore(android.os.SystemClock.elapsedRealtime() + 5000L)
+        assertEquals(1, prepares)
+        assertFalse(playing)
+        assertFalse(holder.isAudioFocusHeld)
+        playbackState = Player.STATE_READY
+        holder.onPlaybackStateChanged(playbackState)
+        assertTrue(playing)
+        assertTrue(holder.isAudioFocusHeld)
     }
 
     @Test

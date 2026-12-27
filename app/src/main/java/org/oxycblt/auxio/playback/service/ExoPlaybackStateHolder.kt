@@ -136,7 +136,8 @@ class ExoPlaybackStateHolder(
     // focus or playWhenReady is acquired until STATE_READY inside the original deadline.
     private val homePlayGate = HomePlayDeadlineGate { android.os.SystemClock.elapsedRealtime() }
     private var homePlayExpiry: Job? = null
-    private var openAudioEffectSession = false
+    private var openAudioEffectSession = C.AUDIO_SESSION_ID_UNSET
+    private var advancingAudioSinceError = false
     private val audioManager = context.getSystemService(AudioManager::class.java)
     private val mainHandler = Handler(Looper.getMainLooper())
     private var audioFocusState = AudioFocusPolicy.State()
@@ -295,6 +296,7 @@ class ExoPlaybackStateHolder(
         imageSettings.unregisterListener(this)
         playbackSettings.unregisterListener(this)
         abandonAudioFocus()
+        updateAudioEffectSession(C.AUDIO_SESSION_ID_UNSET)
         player.release()
     }
 
@@ -457,7 +459,9 @@ class ExoPlaybackStateHolder(
                     requireNotNull(commandFactory.all(ShuffleMode.ON)) {
                         "Invalid playback parameters"
                     },
-                    shouldPlayImmediately(action.play),
+                    // Launch policy ran at admission. The resolved fallback can carry
+                    // a newer Pause or a passive request even when autoplay is enabled.
+                    action.play,
                 )
             }
             is DeferredPlayback.Open -> {
@@ -1736,7 +1740,7 @@ class ExoPlaybackStateHolder(
     }
 
     override fun playing(playing: Boolean) {
-        persistenceGeneration.incrementAndGet()
+        if (!pauseFromAudioFocus) persistenceGeneration.incrementAndGet()
         transportCommandId += 1
         traceTransport("direction")
         clearHomePlay()
@@ -1753,8 +1757,23 @@ class ExoPlaybackStateHolder(
             player.playWhenReady = false
             return
         }
+        if (playing) prepareIdleItem()
         player.playWhenReady = playing
         if (!playing && !pauseFromAudioFocus) abandonAudioFocus()
+        if (!pauseFromAudioFocus && sessionOngoing) deferSave()
+    }
+
+    private fun prepareIdleItem() {
+        if (player.playbackState == Player.STATE_IDLE && player.currentMediaItem != null) {
+            player.prepare()
+        }
+    }
+
+    private fun resumeAfterSkip() {
+        if (!playbackSettings.rememberPause || player.playWhenReady) {
+            prepareIdleItem()
+            if (!player.playWhenReady) player.play()
+        }
     }
 
     override fun seekTo(positionMs: Long) {
@@ -2061,9 +2080,7 @@ class ExoPlaybackStateHolder(
         }
         if (player.repeatMode == Player.REPEAT_MODE_ALL || player.hasNextMediaItem()) {
             player.seekToNext()
-            if (!playbackSettings.rememberPause) {
-                player.play()
-            }
+            resumeAfterSkip()
         } else {
             player.seekTo(
                 player.currentTimeline.getFirstWindowIndex(player.shuffleModeEnabled),
@@ -2114,9 +2131,7 @@ class ExoPlaybackStateHolder(
         } else {
             player.seekTo(0)
         }
-        if (!playbackSettings.rememberPause) {
-            player.play()
-        }
+        resumeAfterSkip()
         playbackManager.ack(this, StateAck.IndexMoved)
         deferSave()
     }
@@ -2137,9 +2152,7 @@ class ExoPlaybackStateHolder(
         }
         val trueIndex = queuePlayerIndex(index) ?: return
         player.seekTo(trueIndex, C.TIME_UNSET)
-        if (!playbackSettings.rememberPause) {
-            player.play()
-        }
+        resumeAfterSkip()
         playbackManager.ack(this, StateAck.IndexMoved)
         deferSave()
     }
@@ -2322,16 +2335,12 @@ class ExoPlaybackStateHolder(
             }
             L.d("Player has started playing")
             sessionOngoing = true
-            if (!openAudioEffectSession) {
-                L.d("Opening audio effect session")
-                broadcastAudioEffectAction(AudioEffect.ACTION_OPEN_AUDIO_EFFECT_CONTROL_SESSION)
-                openAudioEffectSession = true
-            }
-        } else if (openAudioEffectSession) {
-            L.d("Closing audio effect session")
-            broadcastAudioEffectAction(AudioEffect.ACTION_CLOSE_AUDIO_EFFECT_CONTROL_SESSION)
-            openAudioEffectSession = false
+        } else {
+            advancingAudioSinceError = false
         }
+        updateAudioEffectSession(
+            if (player.playWhenReady) player.audioSessionId else C.AUDIO_SESSION_ID_UNSET
+        )
         if (!player.playWhenReady && !pauseFromAudioFocus) resetFocusPlayback()
     }
 
@@ -2356,6 +2365,7 @@ class ExoPlaybackStateHolder(
         eventTime: AnalyticsListener.EventTime,
         playoutStartSystemTimeMs: Long,
     ) {
+        if (player.playWhenReady && !focusInterrupted) advancingAudioSinceError = true
         Ts18FirstAudioLatency.mark("audio_position_advancing")
         if (!markedFirstAdvancingAudio) {
             markedFirstAdvancingAudio = true
@@ -2366,6 +2376,9 @@ class ExoPlaybackStateHolder(
     override fun onAudioSessionIdChanged(audioSessionId: Int) {
         super<Player.Listener>.onAudioSessionIdChanged(audioSessionId)
         L.d("Audio session ID changed to $audioSessionId")
+        updateAudioEffectSession(
+            if (player.playWhenReady) audioSessionId else C.AUDIO_SESSION_ID_UNSET
+        )
         playbackManager.ack(this, StateAck.AudioSessionIdChanged(audioSessionId))
     }
 
@@ -2416,30 +2429,64 @@ class ExoPlaybackStateHolder(
     }
 
     override fun onPlayerError(error: PlaybackException) {
-        L.e("Player error occurred")
-        L.e(error.stackTraceToString())
+        L.e("Player error: ${error.errorCodeName}")
+        // A prepared queue and a HOME deadline are not permission to skip or play.
+        // Continue once only after advancing audio, never loop over unavailable USB.
+        val continuePlayback =
+            advancingAudioSinceError &&
+                player.playWhenReady &&
+                hasAudioFocus &&
+                !focusInterrupted &&
+                homePlayGate.expiresAt == null &&
+                rawFastResumeItem == null &&
+                pendingPrimitiveTarget == null &&
+                player.hasNextMediaItem()
+        advancingAudioSinceError = false
+        startupReadinessController.publishPlaybackReadiness(
+            if (rawFastResumeItem == null && player.currentMediaItem != null)
+                PlaybackReadinessState.QUEUE_RESTORED
+            else PlaybackReadinessState.SERVICE_READY
+        )
+        if (continuePlayback) {
+            playbackManager.next()
+            return
+        }
+        cancelActiveRestore("decoder-error")
+        transportIntentVersion++
+        player.pause()
+        abandonAudioFocus()
         if (rawFastResumeItem != null) {
             L.w("TS18 raw fast-resume item failed; clearing raw playback without unsafe next()")
             clearRawFastResumeState()
             fastResumeCanonicalRetryJob?.cancel()
             fastResumeCanonicalRetryJob = null
             player.setMediaItems(emptyList())
-            player.pause()
             val generation = persistenceGeneration.incrementAndGet()
             saveScope.launch { commitFastResumeSnapshot(null, generation) }
-            playbackManager.ack(this, StateAck.ProgressionChanged)
-            return
         }
-        player.prepare()
-        playbackManager.next()
+        playbackManager.ack(this, StateAck.ProgressionChanged)
     }
 
-    private fun broadcastAudioEffectAction(event: String) {
+    private fun updateAudioEffectSession(requestedId: Int) {
+        val next = if (requestedId > 0) requestedId else C.AUDIO_SESSION_ID_UNSET
+        if (next == openAudioEffectSession) return
+        if (openAudioEffectSession > 0) {
+            broadcastAudioEffectAction(
+                AudioEffect.ACTION_CLOSE_AUDIO_EFFECT_CONTROL_SESSION,
+                openAudioEffectSession,
+            )
+        }
+        openAudioEffectSession = next
+        if (next > 0)
+            broadcastAudioEffectAction(AudioEffect.ACTION_OPEN_AUDIO_EFFECT_CONTROL_SESSION, next)
+    }
+
+    private fun broadcastAudioEffectAction(event: String, sessionId: Int) {
         L.d("Broadcasting AudioEffect event: $event")
         context.sendBroadcast(
             Intent(event)
                 .putExtra(AudioEffect.EXTRA_PACKAGE_NAME, context.packageName)
-                .putExtra(AudioEffect.EXTRA_AUDIO_SESSION, audioSessionId)
+                .putExtra(AudioEffect.EXTRA_AUDIO_SESSION, sessionId)
                 .putExtra(AudioEffect.EXTRA_CONTENT_TYPE, AudioEffect.CONTENT_TYPE_MUSIC)
         )
     }
@@ -2458,6 +2505,7 @@ class ExoPlaybackStateHolder(
     }
 
     private fun abandonAudioFocus() {
+        advancingAudioSinceError = false
         resetFocusPlayback()
         if (!hasAudioFocus) return
         hasAudioFocus = false
@@ -3192,15 +3240,12 @@ class ExoPlaybackStateHolder(
 
     private fun save(cb: () -> Unit) {
         val generation = persistenceGeneration.get()
-        saveJob {
-            if (sessionOngoing) {
-                persistenceRepository.commitIfCurrent({
-                    generation == persistenceGeneration.get()
-                }) {
-                    savePlaybackState()
-                }
-                if (generation == persistenceGeneration.get()) saveFastResumeSnapshot(generation)
-            }
+        currentSaveJob?.cancel()
+        currentSaveJob = null
+        // The buffered position writer may be replaced. The end callback must
+        // outlive it and recheck current progression on the main thread.
+        saveScope.launch {
+            persistIfCurrent(generation)
             // The generation fences persisted state only. The callback (session end) checks the
             // live player itself; a newer transport generation must not strand the session.
             withContext(Dispatchers.Main) { cb() }
@@ -3209,28 +3254,22 @@ class ExoPlaybackStateHolder(
 
     private fun deferSave() {
         val generation = persistenceGeneration.get()
-        saveJob {
-            L.d("Waiting for save buffer")
-            delay(SAVE_BUFFER)
-            yield()
-            L.d("Committing saved state")
-            if (sessionOngoing) {
-                persistenceRepository.commitIfCurrent({
-                    generation == persistenceGeneration.get()
-                }) {
-                    savePlaybackState()
-                }
-                if (generation == persistenceGeneration.get()) saveFastResumeSnapshot(generation)
+        currentSaveJob?.cancel()
+        currentSaveJob =
+            saveScope.launch {
+                delay(SAVE_BUFFER)
+                yield()
+                L.d("Committing saved state")
+                persistIfCurrent(generation)
             }
-        }
     }
 
-    private fun saveJob(block: suspend () -> Unit) {
-        currentSaveJob?.let {
-            L.d("Discarding prior save job")
-            it.cancel()
+    private suspend fun persistIfCurrent(generation: Long) {
+        if (!sessionOngoing || generation != persistenceGeneration.get()) return
+        persistenceRepository.commitIfCurrent({ generation == persistenceGeneration.get() }) {
+            savePlaybackState()
         }
-        currentSaveJob = saveScope.launch { block() }
+        if (generation == persistenceGeneration.get()) saveFastResumeSnapshot(generation)
     }
 
     private fun Song.buildMediaItem() = MediaItem.Builder().setUri(uri).setTag(this).build()
@@ -3314,6 +3353,7 @@ class ExoPlaybackStateHolder(
                 delay((deadline - android.os.SystemClock.elapsedRealtime()).coerceAtLeast(0L))
                 homePlayGate.expire(deadline)
             }
+        prepareIdleItem()
         tryHomePlay()
     }
 
@@ -3328,7 +3368,10 @@ class ExoPlaybackStateHolder(
                 // Recheck after Binder focus admission, immediately before Play.
                 deadlinePermitsCommit = { homePlayGate.permitsCommit(deadline) },
                 releaseNewFocus = { abandonAudioFocus() },
-                commitPlay = { player.playWhenReady = true },
+                commitPlay = {
+                    player.playWhenReady = true
+                    if (sessionOngoing) deferSave()
+                },
             )
         }
     }
@@ -3337,11 +3380,6 @@ class ExoPlaybackStateHolder(
         if (!intent.play) return false
         val deadline = intent.deadlineElapsedMs ?: return true
         return android.os.SystemClock.elapsedRealtime() < deadline
-    }
-
-    private fun shouldPlayImmediately(playActionRequested: Boolean): Boolean {
-        return playActionRequested ||
-            (playbackSettings.autoplayOnLaunch && playbackSettings.alwaysPlayImmediately)
     }
 
     class Factory

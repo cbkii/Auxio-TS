@@ -104,7 +104,7 @@ private constructor(
             AudioManager.ACTION_HEADSET_PLUG -> {
                 L.d("Received headset plug event")
                 when (intent.getIntExtra("state", -1)) {
-                    0 -> pauseFromHeadsetPlug()
+                    0 -> if (!isInitialStickyBroadcast) pauseFromHeadsetPlug()
                     1 -> playFromHeadsetPlug()
                 }
 
@@ -197,7 +197,9 @@ private constructor(
     }
 
     private fun pauseFromHeadsetPlug() {
-        if (playbackManager.currentSong != null) {
+        // Raw and primitive playback can own focus before any canonical song
+        // exists. Cancel pending Play and transient-loss resume on a real unplug.
+        if (playbackManager.ownsPlaybackWork) {
             L.d("Device disconnected, pausing")
             playbackManager.playing(false)
         }
