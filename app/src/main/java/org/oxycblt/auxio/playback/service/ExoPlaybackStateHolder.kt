@@ -343,12 +343,13 @@ class ExoPlaybackStateHolder(
 
     override val repeatMode
         get() =
-            when (val repeatMode = player.repeatMode) {
-                Player.REPEAT_MODE_OFF -> RepeatMode.NONE
-                Player.REPEAT_MODE_ONE -> RepeatMode.TRACK
-                Player.REPEAT_MODE_ALL -> RepeatMode.ALL
-                else -> throw IllegalStateException("Unknown repeat mode: $repeatMode")
-            }
+            activePrimitiveWindow?.descriptor?.repeatMode
+                ?: when (val repeatMode = player.repeatMode) {
+                    Player.REPEAT_MODE_OFF -> RepeatMode.NONE
+                    Player.REPEAT_MODE_ONE -> RepeatMode.TRACK
+                    Player.REPEAT_MODE_ALL -> RepeatMode.ALL
+                    else -> throw IllegalStateException("Unknown repeat mode: $repeatMode")
+                }
 
     override val audioSessionId: Int
         get() = player.audioSessionId
@@ -703,6 +704,11 @@ class ExoPlaybackStateHolder(
         val descriptor =
             window.descriptor.copy(
                 currentLogicalPosition = targetLogicalPosition,
+                repeatMode =
+                    activePrimitiveWindow
+                        ?.descriptor
+                        ?.takeIf { it.sessionId == window.descriptor.sessionId }
+                        ?.repeatMode ?: window.descriptor.repeatMode,
                 positionMs = positionMs.coerceAtLeast(0L),
                 updatedAtMs = System.currentTimeMillis(),
             )
@@ -713,19 +719,20 @@ class ExoPlaybackStateHolder(
         pendingLibraryRestoreAfterRawFailure = null
         parent = null
         player.shuffleModeEnabled = false
-        player.setMediaItems(mediaItems)
-        player.repeatMode =
-            when (descriptor.repeatMode) {
-                RepeatMode.NONE -> Player.REPEAT_MODE_OFF
-                RepeatMode.ALL -> Player.REPEAT_MODE_ALL
-                RepeatMode.TRACK -> Player.REPEAT_MODE_ONE
-            }
-        player.seekTo(localTarget, positionMs.coerceAtLeast(0L))
+        queueCommitInProgress = true
+        try {
+            applyRepeat(descriptor.repeatMode)
+            player.setMediaItems(mediaItems, localTarget, descriptor.positionMs)
+        } finally {
+            queueCommitInProgress = false
+        }
         Ts18FirstAudioLatency.mark("player_prepare")
         player.prepare()
         sessionOngoing = true
         startupReadinessController.publishPlaybackReadiness(PlaybackReadinessState.QUEUE_RESTORED)
         if (play) playing(true) else player.playWhenReady = false
+        if (playbackManager.repeatMode != descriptor.repeatMode)
+            playbackManager.ack(this, StateAck.RepeatModeChanged)
         playbackManager.ack(this, StateAck.QueueWindowChanged)
         playbackManager.ack(this, StateAck.ProgressionChanged)
         deferSave()
@@ -775,8 +782,9 @@ class ExoPlaybackStateHolder(
                             updatedAtMs = System.currentTimeMillis(),
                         )
                 )
+            if (!play) playing(false)
             player.seekTo(local, C.TIME_UNSET)
-            playing(play)
+            if (play) playing(true)
             playbackManager.ack(this, StateAck.QueueWindowChanged)
             playbackManager.ack(this, StateAck.ProgressionChanged)
             deferSave()
@@ -858,6 +866,11 @@ class ExoPlaybackStateHolder(
         }
         pendingPrimitiveTarget = null
         if (loaded == null || current.revision != descriptor.revision) {
+            if (
+                player.playbackState == Player.STATE_ENDED &&
+                    request.intentVersion == transportIntentVersion
+            )
+                playing(false)
             L.w("Unable to load primitive queue target $target")
             return
         }
@@ -877,83 +890,97 @@ class ExoPlaybackStateHolder(
         if (
             !QueueWindowPolicy.shouldPrefetchBefore(window, current) &&
                 !QueueWindowPolicy.shouldPrefetchAfter(window, current)
-        ) {
+        )
             return
-        }
-        if (window.items.size >= QueueWindowPolicy.MAX_LOADED_ITEMS) return
-        if (primitivePrefetchJob?.isActive == true) return
+        if (primitivePrefetchJob?.isActive == true || pendingPrimitiveTarget != null) return
+        val descriptor = window.descriptor
+        val range =
+            QueueWindowPolicy.around(
+                descriptor.totalCount,
+                current,
+                QueueWindowPolicy.MAX_LOADED_ITEMS / 2,
+            )
         primitivePrefetchJob =
             restoreScope.launch {
-                val descriptor = window.descriptor
-                val range =
-                    QueueWindowPolicy.around(
-                        descriptor.totalCount,
-                        current,
-                        QueueWindowPolicy.MAX_LOADED_ITEMS / 2,
-                    )
                 val expanded =
                     persistenceRepository
                         .readQueueWindow(descriptor, range.startInclusive, range.endExclusive)
-                        ?.contiguousPlayableWindow()
-                if (expanded == null || expanded.items.size <= window.items.size) return@launch
+                        ?.contiguousPlayableWindow() ?: return@launch
                 withContext(Dispatchers.Main) {
+                    if (released || pendingPrimitiveTarget != null) return@withContext
                     val active = activePrimitiveWindow ?: return@withContext
                     if (
                         active.descriptor.sessionId != descriptor.sessionId ||
                             active.descriptor.revision != descriptor.revision ||
-                            active.descriptor.currentLogicalPosition != current
-                    ) {
+                            active.descriptor.currentLogicalPosition != current ||
+                            active.items !== window.items
+                    )
                         return@withContext
-                    }
-                    val expandedWithPosition =
-                        expanded.copy(
-                            descriptor =
-                                expanded.descriptor.copy(
-                                    currentLogicalPosition = current,
-                                    positionMs = player.currentPosition.coerceAtLeast(0L),
-                                    updatedAtMs = System.currentTimeMillis(),
-                                )
-                        )
-                    if (!expandPrimitiveWindowInPlace(expandedWithPosition)) {
-                        attachPrimitiveWindow(
-                            expandedWithPosition,
-                            current,
-                            player.currentPosition.coerceAtLeast(0L),
-                            player.playWhenReady,
-                        )
-                    }
+                    slidePrimitiveWindow(active, expanded)
                 }
             }
     }
 
-    private fun expandPrimitiveWindowInPlace(expanded: QueueWindow): Boolean {
-        val active = activePrimitiveWindow ?: return false
+    private fun slidePrimitiveWindow(active: QueueWindow, expanded: QueueWindow) {
+        val oldStart = active.startLogicalPosition
+        val oldEnd = active.endLogicalPositionExclusive
+        val start = expanded.startLogicalPosition
+        val end = expanded.endLogicalPositionExclusive
+        val current = active.descriptor.currentLogicalPosition
+        if (start >= oldStart && end <= oldEnd) return
         if (
             expanded.descriptor.sessionId != active.descriptor.sessionId ||
-                expanded.startLogicalPosition > active.startLogicalPosition ||
-                expanded.endLogicalPositionExclusive < active.endLogicalPositionExclusive
-        ) {
-            return false
+                expanded.descriptor.revision != active.descriptor.revision ||
+                expanded.descriptor.totalCount != active.descriptor.totalCount ||
+                !expanded.containsGlobal(current) ||
+                player.mediaItemCount != active.items.size ||
+                player.currentMediaItemIndex != active.currentLocalPosition
+        )
+            return
+
+        // Reuse all overlapping sources. Never prepare, seek or disturb the
+        // current decoder for speculative work, even on a changed disk row.
+        for (logical in maxOf(start, oldStart) until minOf(end, oldEnd)) {
+            if (
+                !samePrimitiveSource(
+                    active.items[logical - oldStart],
+                    expanded.items[logical - start],
+                )
+            )
+                return
         }
-        val mediaItems = expanded.items.mapNotNull { it.buildPrimitiveMediaItemOrNull() }
-        if (mediaItems.size != expanded.items.size) return false
-        val prependCount = active.startLogicalPosition - expanded.startLogicalPosition
-        val appendStart = prependCount + active.items.size
-        if (prependCount > 0) {
-            player.addMediaItems(0, mediaItems.subList(0, prependCount))
-        }
-        if (appendStart < mediaItems.size) {
-            player.addMediaItems(mediaItems.subList(appendStart, mediaItems.size))
-        }
-        val currentPlayerIndex = player.currentMediaItemIndex
-        mediaItems.forEachIndexed { index, mediaItem ->
-            if (index < player.mediaItemCount && index != currentPlayerIndex) {
-                player.replaceMediaItem(index, mediaItem)
+        fun additions(from: Int, limit: Int): List<MediaItem>? {
+            if (from >= limit) return emptyList()
+            return (from until limit).map {
+                expanded.items[it - start].buildPrimitiveMediaItemOrNull() ?: return null
             }
         }
-        activePrimitiveWindow = expanded
+        val before = additions(start, oldStart) ?: return
+        val after = additions(oldEnd, end) ?: return
+        queueCommitInProgress = true
+        try {
+            if (end < oldEnd) player.removeMediaItems(end - oldStart, active.items.size)
+            if (start > oldStart) player.removeMediaItems(0, start - oldStart)
+            if (before.isNotEmpty()) player.addMediaItems(0, before)
+            if (after.isNotEmpty()) player.addMediaItems(after)
+            activePrimitiveWindow =
+                expanded.copy(
+                    descriptor =
+                        active.descriptor.copy(
+                            positionMs = player.currentPosition.coerceAtLeast(0L),
+                            updatedAtMs = System.currentTimeMillis(),
+                        )
+                )
+            if (
+                active.descriptor.repeatMode == RepeatMode.ALL &&
+                    expanded.items.size == active.descriptor.totalCount
+            ) {
+                applyRepeat(RepeatMode.ALL)
+            }
+        } finally {
+            queueCommitInProgress = false
+        }
         playbackManager.ack(this, StateAck.QueueWindowChanged)
-        return true
     }
 
     private fun synchronizePrimitivePositionFromPlayer(): QueueWindow? {
@@ -982,7 +1009,9 @@ class ExoPlaybackStateHolder(
         fastResumeCanonicalRetryJob = null
         pendingPrimitiveTarget = null
         pendingPrimitiveRequest = null
+        val repeat = activePrimitiveWindow?.descriptor?.repeatMode
         activePrimitiveWindow = null
+        if (repeat == RepeatMode.ALL && !released) applyRepeat(repeat)
         if (clearPromotion) {
             canonicalCurrentSourceLease = null
             clearPrimitivePromotionState("primitive-queue-cleared")
@@ -1456,20 +1485,17 @@ class ExoPlaybackStateHolder(
         val restored = restoreNeighboursAroundCurrentSource(expectedItems, currentLocal)
         if (!restored) return false
         player.shuffleModeEnabled = false
-        player.repeatMode =
-            when (window.descriptor.repeatMode) {
-                RepeatMode.NONE -> Player.REPEAT_MODE_OFF
-                RepeatMode.ALL -> Player.REPEAT_MODE_ALL
-                RepeatMode.TRACK -> Player.REPEAT_MODE_ONE
-            }
+        val mode = activePrimitiveWindow?.descriptor?.repeatMode ?: window.descriptor.repeatMode
         activePrimitiveWindow =
             window.copy(
                 descriptor =
                     window.descriptor.copy(
+                        repeatMode = mode,
                         positionMs = player.currentPosition.coerceAtLeast(0L),
                         updatedAtMs = System.currentTimeMillis(),
                     )
             )
+        applyRepeat(mode)
         playbackManager.ack(this, StateAck.QueueWindowChanged)
         playbackManager.ack(this, StateAck.ProgressionChanged)
         return true
@@ -1796,14 +1822,28 @@ class ExoPlaybackStateHolder(
         deferSave()
     }
 
-    override fun repeatMode(repeatMode: RepeatMode) {
+    private fun applyRepeat(mode: RepeatMode) {
+        val window = activePrimitiveWindow
+        // ExoPlayer must never loop a partial window. The logical queue owns
+        // repeat-all until every row is present or the library takes over.
         player.repeatMode =
-            when (repeatMode) {
+            when (mode) {
                 RepeatMode.NONE -> Player.REPEAT_MODE_OFF
-                RepeatMode.ALL -> Player.REPEAT_MODE_ALL
+                RepeatMode.ALL ->
+                    if (window != null && window.items.size < window.descriptor.totalCount)
+                        Player.REPEAT_MODE_OFF
+                    else Player.REPEAT_MODE_ALL
                 RepeatMode.TRACK -> Player.REPEAT_MODE_ONE
             }
         updatePauseOnRepeat()
+    }
+
+    override fun repeatMode(repeatMode: RepeatMode) {
+        activePrimitiveWindow =
+            activePrimitiveWindow?.let {
+                it.copy(descriptor = it.descriptor.copy(repeatMode = repeatMode))
+            }
+        applyRepeat(repeatMode)
         playbackManager.ack(this, StateAck.RepeatModeChanged)
         deferSave()
     }
@@ -2066,8 +2106,7 @@ class ExoPlaybackStateHolder(
                     0
                 }
             val shouldContinue =
-                current + 1 < window.descriptor.totalCount ||
-                    player.repeatMode == Player.REPEAT_MODE_ALL
+                current + 1 < window.descriptor.totalCount || repeatMode == RepeatMode.ALL
             navigatePrimitive(
                 target,
                 if (playbackSettings.rememberPause) player.playWhenReady else shouldContinue,
@@ -2355,9 +2394,41 @@ class ExoPlaybackStateHolder(
             )
             ?.let(startupReadinessController::publishPlaybackReadiness)
 
-        if (playbackState == Player.STATE_ENDED && player.repeatMode == Player.REPEAT_MODE_OFF) {
-            goto(0)
-            player.pause()
+        if (
+            playbackState != Player.STATE_ENDED ||
+                released ||
+                queueCommitInProgress ||
+                player.playbackState != Player.STATE_ENDED ||
+                player.currentMediaItem == null ||
+                player.repeatMode != Player.REPEAT_MODE_OFF ||
+                pendingPrimitiveTarget != null
+        )
+            return
+
+        val window = activePrimitiveWindow
+        if (window != null) {
+            // The player can reach the last loaded row before the next rows
+            // arrive. Only the persisted logical queue can decide when to stop.
+            val current = window.localToGlobal(player.currentMediaItemIndex) ?: return
+            val hasNext = current + 1 < window.descriptor.totalCount
+            val continueQueue = hasNext || window.descriptor.repeatMode == RepeatMode.ALL
+            // A local seek pauses synchronously. For a delayed rewind give up
+            // focus before reading, and let newer transport intent win at commit.
+            if (!continueQueue && !window.containsGlobal(0)) playing(false)
+            navigatePrimitive(
+                if (hasNext) current + 1 else 0,
+                continueQueue && player.playWhenReady,
+            )
+            return
+        }
+        // A natural end is not an explicit seek or skip. Do not apply the
+        // user's manual skip autoplay preference to this rewind.
+        playing(false)
+        val first = player.currentTimeline.getFirstWindowIndex(player.shuffleModeEnabled)
+        if (first != C.INDEX_UNSET) {
+            player.seekTo(first, C.TIME_UNSET)
+            playbackManager.ack(this, StateAck.IndexMoved)
+            deferSave()
         }
     }
 
@@ -2802,14 +2873,7 @@ class ExoPlaybackStateHolder(
         rawFastResumePendingNavigation = pendingNavigation
         parent = null
         player.shuffleModeEnabled = false
-        descriptor?.repeatMode?.let { persistedRepeat ->
-            player.repeatMode =
-                when (persistedRepeat) {
-                    RepeatMode.NONE -> Player.REPEAT_MODE_OFF
-                    RepeatMode.ALL -> Player.REPEAT_MODE_ALL
-                    RepeatMode.TRACK -> Player.REPEAT_MODE_ONE
-                }
-        }
+        descriptor?.repeatMode?.let { persistedRepeat -> applyRepeat(persistedRepeat) }
         player.setMediaItems(listOf(item.buildMediaItem()))
         val rawPositionMs =
             descriptor?.positionMs
@@ -2827,6 +2891,8 @@ class ExoPlaybackStateHolder(
         } else {
             player.playWhenReady = false
         }
+        if (descriptor != null && playbackManager.repeatMode != descriptor.repeatMode)
+            playbackManager.ack(this, StateAck.RepeatModeChanged)
         playbackManager.ack(this, StateAck.NewPlayback)
         playbackManager.ack(this, StateAck.ProgressionChanged)
         deferSave()

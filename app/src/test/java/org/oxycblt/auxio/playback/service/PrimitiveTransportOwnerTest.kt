@@ -211,7 +211,8 @@ class PrimitiveTransportOwnerTest {
                     "setMediaItems" -> {
                         items.clear()
                         items.addAll((args!![0] as List<*>).filterIsInstance<MediaItem>())
-                        index = 0
+                        index = args.getOrNull(1) as? Int ?: 0
+                        if (args.size == 3) position = args[2] as Long
                         null
                     }
                     "seekTo" -> {
@@ -863,6 +864,45 @@ class PrimitiveTransportOwnerTest {
         assertEquals(0, replaced)
         assertEquals(2300L, position)
         assertTrue(playing)
+    }
+
+    @Test
+    fun prefetchCanSlideBackWithTheCurrentDecoderAndNoSpuriousSwitch() {
+        loadPart(25, 100, 30)
+        val decoder = items[index]
+        callbackOnTopologyMutation = true
+        holder.onMediaItemTransition(decoder, Player.MEDIA_ITEM_TRANSITION_REASON_SEEK)
+        drainUntil { holder.primitiveQueueWindow!!.startLogicalPosition == 0 }
+        assertSame(decoder, items[index])
+        assertEquals(30, index)
+        assertEquals(75, items.size)
+        assertEquals(0, replaced)
+        assertEquals(0, prepares)
+    }
+
+    @Test
+    fun missingNextRowAtTheBoundaryGivesUpFocusWithoutLooping() {
+        loadPart(8, 83, 82)
+        endWindow()
+        waiting!!.resume(null)
+        drainUntil { ReflectionHelpers.getField<Any?>(holder, "primitiveNavigationJob") == null }
+        assertFalse(playing)
+        assertFalse(holder.isAudioFocusHeld)
+        assertEquals(82, holder.primitiveQueueWindow!!.descriptor.currentLogicalPosition)
+        assertEquals(0, prepares)
+    }
+
+    @Test
+    fun fullQueueStopsBeforeRewindRegardlessOfManualSkipAutoplay() {
+        loadPart(0, 3, 2, 3)
+        rememberPause = false
+        playbackState = Player.STATE_ENDED
+        holder.onPlaybackStateChanged(playbackState)
+        assertFalse(playing)
+        assertFalse(holder.isAudioFocusHeld)
+        assertEquals(0, index)
+        assertEquals(0, holder.primitiveQueueWindow!!.descriptor.currentLogicalPosition)
+        assertEquals(0, prepares)
     }
 
     @Test
