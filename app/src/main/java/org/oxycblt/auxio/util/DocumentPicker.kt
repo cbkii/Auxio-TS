@@ -20,19 +20,24 @@ package org.oxycblt.auxio.util
 
 import androidx.activity.result.ActivityResultLauncher
 import kotlinx.coroutines.CancellationException
+import timber.log.Timber as L
 
 /**
  * Keep the failure boundary at dispatch. A null result from a working picker is user cancellation.
  */
 internal fun <I> ActivityResultLauncher<I>?.tryLaunchPicker(input: I): Boolean {
-    if (this == null) return false
+    if (this == null) {
+        L.w("Document picker unavailable: launcher not registered")
+        return false
+    }
     return try {
         launch(input)
         true
     } catch (e: CancellationException) {
         throw e
-    } catch (_: RuntimeException) {
+    } catch (e: RuntimeException) {
         // OEM pickers may be missing, disabled, denied or unavailable during recreation.
+        L.w(e, "Document picker unavailable")
         false
     }
 }
