@@ -49,14 +49,14 @@ private constructor(
         if (dbSong == null) {
             return CacheResult.Miss(file)
         }
-        val cachedFile = dbSong.toCachedFile(file)
-        if (dbSong.modifiedMs != file.modifiedMs || !incrementalStore.cachedProfileAccepts(file)) {
+        if (dbSong.modifiedMs != file.modifiedMs) {
             // Changed files are published only after extraction succeeds. Recording the old
             // metadata here would let a now-invalid file survive reconciliation.
             return CacheResult.Stale(file, dbSong.addedMs)
         }
-        incrementalStore.markSeen(file, cachedFile)
-        return CacheResult.Hit(cachedFile)
+        val cachedFile = dbSong.toCachedFile(file)
+        return if (incrementalStore.acceptAndMarkSeen(cachedFile)) CacheResult.Hit(cachedFile)
+        else CacheResult.Stale(file, dbSong.addedMs)
     }
 
     override suspend fun snapshot(): List<CachedFile> {

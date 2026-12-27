@@ -52,7 +52,14 @@ internal class IncrementalScanStore(
     private val writeDao: CacheWriteDao,
     private val dao: IncrementalScanDao,
 ) : IncrementalCache {
-    @Volatile private var currentPlan: IncrementalScanPlan? = null
+    // Publish immutable source-level decisions with the scan that owns them. No per-file
+    // memoization, and no artwork revision can leak across abort, repair or source replacement.
+    private data class ActiveScan(val plan: IncrementalScanPlan, val needsArtwork: Set<String>)
+
+    @Volatile private var active: ActiveScan? = null
+    private val currentPlan: IncrementalScanPlan?
+        get() = active?.plan
+
     private val sourceFailures = ConcurrentHashMap<String, String>()
     private val unavailableItemUris = ConcurrentHashMap<String, MutableSet<String>>()
 
@@ -75,7 +82,8 @@ internal class IncrementalScanStore(
         val nowMs = System.currentTimeMillis()
 
         db.withTransaction {
-            for (ledger in dao.sourceLedgers()) {
+            val ledgers = dao.sourceLedgers().associateBy { it.sourceKey }
+            for (ledger in ledgers.values) {
                 if (
                     ledger.available &&
                         ledger.sourceKey !in currentSourceKeys &&
@@ -87,7 +95,7 @@ internal class IncrementalScanStore(
                 }
             }
             for (snapshot in distinctSnapshots) {
-                val previous = dao.sourceLedger(snapshot.sourceKey)
+                val previous = ledgers[snapshot.sourceKey]
                 val observed =
                     if (previous == null) {
                         SourceLedgerData(
@@ -187,9 +195,13 @@ internal class IncrementalScanStore(
         sourceFailures.clear()
         unavailableItemUris.clear()
         val now = System.currentTimeMillis()
+        val needsArtwork = mutableSetOf<String>()
         db.withTransaction {
             for (snapshot in plan.scanSources) {
                 val ledger = requireNotNull(dao.sourceLedger(snapshot.sourceKey))
+                if (ledger.enrichmentRevision < FULL_ENRICHMENT_REVISION) {
+                    needsArtwork += snapshot.sourceKey
+                }
                 dao.deletePendingForSource(snapshot.sourceKey)
                 dao.deleteSeenForSource(snapshot.sourceKey)
                 if (plan.enrichmentOnly) {
@@ -219,14 +231,23 @@ internal class IncrementalScanStore(
                 )
             }
         }
-        currentPlan = plan
+        active = ActiveScan(plan, needsArtwork)
     }
 
     override suspend fun markSeen(file: File, cachedFile: CachedFile?) {
         val plan = currentPlan ?: return
         val sourceKey = SourceIdentity.forFile(file)
         if (sourceKey !in plan.scanSourceKeys) return
-        val state = dao.uriState(sourceKey, file.uri.toString())
+        recordSeen(plan, sourceKey, file, cachedFile, dao.uriState(sourceKey, file.uri.toString()))
+    }
+
+    private suspend fun recordSeen(
+        plan: IncrementalScanPlan,
+        sourceKey: String,
+        file: File,
+        cachedFile: CachedFile?,
+        state: IndexedUriStateData?,
+    ) {
         if (plan.enrichmentOnly && state?.available != true) return
         val profile = state?.metadataProfile ?: plan.metadataProfile.name
         upsertSeen(plan, sourceKey, file, cachedFile, profile)
@@ -270,27 +291,28 @@ internal class IncrementalScanStore(
         )
     }
 
-    internal suspend fun cachedProfileAccepts(file: File): Boolean {
-        val plan = currentPlan ?: return true
+    /** Use one committed URI state for both metadata admission and generation membership. */
+    internal suspend fun acceptAndMarkSeen(cachedFile: CachedFile): Boolean {
+        val scan = active ?: return true
+        val plan = scan.plan
         if (plan.force) return false
+        val file = cachedFile.file
         val sourceKey = SourceIdentity.forFile(file)
         if (sourceKey !in plan.scanSourceKeys) return true
-        if (plan.metadataProfile == MetadataProfile.FULL) {
-            val ledger = dao.sourceLedger(sourceKey)
-            if ((ledger?.enrichmentRevision ?: 0L) < FULL_ENRICHMENT_REVISION) {
-                // A source marked FULL by the old revision can still have null/missing artwork.
-                // Force extraction/staging once rather than accepting those rows from cache and
-                // incorrectly stamping the repaired revision without creating artwork.
+        if (plan.metadataProfile == MetadataProfile.FULL && sourceKey in scan.needsArtwork) {
+            return false
+        }
+        val state = dao.uriState(sourceKey, file.uri.toString())
+        if (state == null) {
+            if (plan.metadataProfile != MetadataProfile.LEAN) return false
+        } else {
+            val profile = runCatching { MetadataProfile.valueOf(state.metadataProfile) }.getOrNull()
+            if (profile == null || profile.incrementalRank < plan.metadataProfile.incrementalRank) {
                 return false
             }
         }
-        val state =
-            dao.uriState(sourceKey, file.uri.toString())
-                ?: return plan.metadataProfile == MetadataProfile.LEAN
-        val cachedProfile =
-            runCatching { MetadataProfile.valueOf(state.metadataProfile) }.getOrNull()
-        return cachedProfile != null &&
-            cachedProfile.incrementalRank >= plan.metadataProfile.incrementalRank
+        recordSeen(plan, sourceKey, file, cachedFile, state)
+        return true
     }
 
     override suspend fun stage(cachedFile: CachedFile): Boolean {
@@ -625,7 +647,7 @@ internal class IncrementalScanStore(
             }
             committedSuccessfully = true
         } finally {
-            if (committedSuccessfully) currentPlan = null
+            if (committedSuccessfully) active = null
         }
         val failed = sourceFailures.toMap()
         val unresolvedItems = unavailableItemUris.values.sumOf { it.size }
@@ -676,7 +698,7 @@ internal class IncrementalScanStore(
                 dao.deleteSeen(plan.scanId)
             }
         } finally {
-            currentPlan = null
+            active = null
             sourceFailures.clear()
             unavailableItemUris.clear()
         }

@@ -82,7 +82,7 @@ class ArtworkEnrichmentRevisionTest {
         assertTrue(repair.enrichmentOnly)
 
         store.beginScan(repair)
-        assertFalse(store.cachedProfileAccepts(file("alpha.mp3")))
+        assertFalse(store.acceptAndMarkSeen(cachedFile("alpha.mp3")))
         store.stage(cachedFile("alpha.mp3"))
         store.commitScan()
 
