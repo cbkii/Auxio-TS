@@ -34,6 +34,8 @@ import org.oxycblt.auxio.music.MusicViewModel
 import org.oxycblt.auxio.music.resolve
 import org.oxycblt.auxio.ui.ViewBindingMaterialDialogFragment
 import org.oxycblt.auxio.util.collectImmediately
+import org.oxycblt.auxio.util.showToast
+import org.oxycblt.auxio.util.tryLaunchPicker
 import org.oxycblt.auxio.util.unlikelyToBeNull
 import org.oxycblt.musikr.Playlist
 import org.oxycblt.musikr.playlist.ExportConfig
@@ -84,7 +86,6 @@ class ExportPlaylistDialog : ViewBindingMaterialDialogFragment<DialogPlaylistExp
                     return@registerForActivityResult
                 }
 
-                L.d("Received playlist URI $uri")
                 musicModel.exportPlaylist(playlist, uri, pickerModel.currentExportConfig.value)
                 findNavController().navigateUp()
             }
@@ -116,10 +117,9 @@ class ExportPlaylistDialog : ViewBindingMaterialDialogFragment<DialogPlaylistExp
                         .resolve(requireContext())
                         .replace(SAFE_FILE_NAME_REGEX, "_") + ".m3u"
 
-                requireNotNull(createDocumentLauncher) {
-                        "Create document launcher was not available"
-                    }
-                    .launch(fileName)
+                if (!createDocumentLauncher.tryLaunchPicker(fileName)) {
+                    requireContext().showToast(R.string.err_no_app)
+                }
             }
     }
 

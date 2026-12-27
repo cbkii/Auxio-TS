@@ -19,7 +19,6 @@
 package org.oxycblt.auxio.music.locations
 
 import android.Manifest
-import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.pm.PackageManager
 import android.net.Uri
@@ -56,6 +55,7 @@ import org.oxycblt.auxio.music.MusicSettings
 import org.oxycblt.auxio.ui.ViewBindingMaterialDialogFragment
 import org.oxycblt.auxio.util.getAttrColorCompat
 import org.oxycblt.auxio.util.showToast
+import org.oxycblt.auxio.util.tryLaunchPicker
 import org.oxycblt.musikr.fs.CanonicalSourcePolicy
 import org.oxycblt.musikr.fs.Location
 import org.oxycblt.musikr.fs.Volume
@@ -341,21 +341,7 @@ class LocationsDialog : ViewBindingMaterialDialogFragment<DialogMusicLocationsBi
             return
         }
 
-        val documentTreeLauncher =
-            requireNotNull(launcher) { "Document tree launcher was not available" }
-        try {
-            documentTreeLauncher.launch(null)
-        } catch (e: ActivityNotFoundException) {
-            L.w(e, "SAF tree picker activity not found; showing fallback sources.")
-            showPickerUnavailableFallback(disableThirdParty)
-        } catch (e: SecurityException) {
-            L.w(e, "SAF tree picker launch denied; showing fallback sources.")
-            showPickerUnavailableFallback(disableThirdParty)
-        } catch (e: IllegalStateException) {
-            L.w(e, "SAF tree picker launcher unavailable; showing fallback sources.")
-            showPickerUnavailableFallback(disableThirdParty)
-        } catch (e: RuntimeException) {
-            L.w(e, "SAF tree picker failed; showing fallback sources.")
+        if (!launcher.tryLaunchPicker(null)) {
             showPickerUnavailableFallback(disableThirdParty)
         }
     }

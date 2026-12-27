@@ -60,6 +60,7 @@ import org.oxycblt.auxio.util.getSystemServiceCompat
 import org.oxycblt.auxio.util.navigateSafe
 import org.oxycblt.auxio.util.setFullWidthLookup
 import org.oxycblt.auxio.util.showToast
+import org.oxycblt.auxio.util.tryLaunchPicker
 import org.oxycblt.musikr.Album
 import org.oxycblt.musikr.Artist
 import org.oxycblt.musikr.Genre
@@ -111,13 +112,14 @@ class SearchFragment : ListFragment<Music, FragmentSearchBinding>() {
 
         getContentLauncher =
             registerForActivityResult(ActivityResultContracts.GetContent()) { uri ->
+                val target = pendingImportTarget
+                pendingImportTarget = null
                 if (uri == null) {
                     L.w("No URI returned from file picker")
                     return@registerForActivityResult
                 }
 
-                L.d("Received playlist URI $uri")
-                musicModel.importPlaylist(uri, pendingImportTarget)
+                musicModel.importPlaylist(uri, target)
             }
 
         // --- UI SETUP ---
@@ -345,10 +347,10 @@ class SearchFragment : ListFragment<Music, FragmentSearchBinding>() {
                 is PlaylistDecision.Import -> {
                     L.d("Importing playlist")
                     pendingImportTarget = decision.target
-                    requireNotNull(getContentLauncher) {
-                            "Content picker launcher was not available"
-                        }
-                        .launch(M3U.MIME_TYPE)
+                    if (!getContentLauncher.tryLaunchPicker(M3U.MIME_TYPE)) {
+                        pendingImportTarget = null
+                        requireContext().showToast(R.string.err_no_app)
+                    }
                     musicModel.playlistDecision.consume()
                     return
                 }
