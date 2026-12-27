@@ -149,7 +149,25 @@ class TopwayLauncherIntegrationCoordinatorTest {
         owner.publishProgress(1000L, 10000L, "initial", force = true)
         owner.mode = Ts18LauncherIntegrationMode.AndroidMediaSessionOnly
         owner.publishMetadata(snapshot("Two"), "suppressed", force = true)
+        owner.publishProgress(2000L, 10000L, "suppressed", force = true)
         owner.mode = Ts18LauncherIntegrationMode.Disabled
+        val sent = context.broadcasts.filter { it.`package` == null }
+        val metadata = sent.filter { it.action == TopwayMusicContract.ACTION_MUSIC_INFO }
+        val progress = sent.filter { it.action == TopwayMusicContract.ACTION_PROGRESS_DURATION }
+        assertEquals("One", metadata.first().getStringExtra(TopwayMusicContract.EXTRA_MUSIC_TITLE))
+        for (key in
+            listOf(
+                TopwayMusicContract.EXTRA_MUSIC_TITLE,
+                TopwayMusicContract.EXTRA_MUSIC_ARTIST,
+                TopwayMusicContract.EXTRA_MUSIC_ALBUM,
+                TopwayMusicContract.EXTRA_MUSIC_PATH,
+            )) {
+            assertEquals("", metadata.last().getStringExtra(key))
+        }
+        assertEquals(1000, progress.first().getIntExtra(TopwayMusicContract.EXTRA_PROGRESS, -1))
+        assertEquals(10000, progress.first().getIntExtra(TopwayMusicContract.EXTRA_DURATION, -1))
+        assertEquals(0, progress.last().getIntExtra(TopwayMusicContract.EXTRA_PROGRESS, -1))
+        assertEquals(0, progress.last().getIntExtra(TopwayMusicContract.EXTRA_DURATION, -1))
         assertEquals(2, context.broadcasts.countImplicit(TopwayMusicContract.ACTION_MUSIC_INFO))
         assertEquals(
             2,

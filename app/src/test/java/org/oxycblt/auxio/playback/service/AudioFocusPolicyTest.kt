@@ -75,6 +75,7 @@ class AudioFocusPolicyTest {
                 )
             assertFalse(decision.pause)
             assertFalse(decision.resume)
+            assertEquals(0.2f, decision.volume)
             assertEquals(true, decision.rememberTransientPlayback)
         }
     }

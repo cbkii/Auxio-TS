@@ -18,6 +18,7 @@
 
 package org.oxycblt.auxio.util
 
+import android.app.Application
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -27,7 +28,8 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [29])
+// Background startup milestones share the process-wide ring. Keep its producer isolated.
+@Config(sdk = [29], application = Application::class)
 class PerfTimerTest {
     @After
     fun tearDown() {
