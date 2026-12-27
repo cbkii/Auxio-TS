@@ -174,6 +174,29 @@ class TopwayLauncherIntegrationCoordinatorTest {
     }
 
     @Test
+    fun modeLookupReadsEachPreferenceOnce() {
+        val prefs = PreferenceManager.getDefaultSharedPreferences(baseContext)
+        val reads = mutableListOf<String?>()
+        val counted =
+            object : android.content.SharedPreferences by prefs {
+                override fun getString(key: String?, defValue: String?): String? {
+                    reads.add(key)
+                    return prefs.getString(key, defValue)
+                }
+            }
+        val mode = Ts18LauncherIntegrationMode.GenericDofunMedia
+        prefs.edit().putString(Ts18LauncherIntegrationMode.STANDARD_PREF_KEY, mode.name).commit()
+        assertEquals(mode, Ts18LauncherIntegrationMode.resolveEffectiveMode(counted, true))
+        assertEquals(
+            listOf<String?>(
+                Ts18LauncherIntegrationMode.PREF_KEY,
+                Ts18LauncherIntegrationMode.STANDARD_PREF_KEY,
+            ),
+            reads,
+        )
+    }
+
+    @Test
     fun `standard launcher selection does not overwrite advanced override`() {
         val prefs = PreferenceManager.getDefaultSharedPreferences(baseContext)
         prefs

@@ -26,6 +26,19 @@ import org.junit.Test
 
 class Ts18LauncherIntegrationModeTest {
     @Test
+    fun playbackPublisherSkipsInactiveModesButPreservesDiagnostics() {
+        assertEquals(
+            setOf(
+                Ts18LauncherIntegrationMode.TopwayBroadcastOnly,
+                Ts18LauncherIntegrationMode.TopwayBroadcastAndCommand,
+                Ts18LauncherIntegrationMode.AutoAllSafePaths,
+                Ts18LauncherIntegrationMode.DiagnosticsOnly,
+            ),
+            Ts18LauncherIntegrationMode.entries.filter { it.observesTopwayPlayback }.toSet(),
+        )
+    }
+
+    @Test
     fun `default policy is explicit for both compatibility states`() {
         assertEquals(
             Ts18LauncherIntegrationMode.GenericDofunMedia,

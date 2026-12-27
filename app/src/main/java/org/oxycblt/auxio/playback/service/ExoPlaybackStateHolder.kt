@@ -369,13 +369,15 @@ class ExoPlaybackStateHolder(
     override val rawPlaybackMetadata: RawPlaybackMetadata?
         get() {
             rawFastResumeItem?.let {
+                val state = progression
                 return it.toRawPlaybackMetadata(
-                    positionMs = progression.calculateElapsedPositionMs().coerceAtLeast(0L),
-                    playing = progression.isPlaying,
+                    positionMs = state.calculateElapsedPositionMs().coerceAtLeast(0L),
+                    playing = state.isPlaying,
                 )
             }
             val window = activePrimitiveWindow ?: return null
             val item = window.currentItem ?: return null
+            val state = progression
             return RawPlaybackMetadata(
                 title = item.titleFallback,
                 artist = item.artistFallback,
@@ -383,8 +385,8 @@ class ExoPlaybackStateHolder(
                 uriString = item.uri.orEmpty(),
                 path = item.pathFallback,
                 durationMs = item.durationMs,
-                positionMs = progression.calculateElapsedPositionMs().coerceAtLeast(0L),
-                isPlaying = progression.isPlaying,
+                positionMs = state.calculateElapsedPositionMs().coerceAtLeast(0L),
+                isPlaying = state.isPlaying,
                 savedAtMs = window.descriptor.updatedAtMs,
             )
         }

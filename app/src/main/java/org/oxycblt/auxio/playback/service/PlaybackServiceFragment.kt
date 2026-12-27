@@ -105,16 +105,25 @@ private constructor(
     private var restoreWatchdogJob: Job? = null
     private val restoreWatchdogGeneration = RestoreWatchdogGeneration()
     private var lastTopwayIsPlaying: Boolean? = null
+    private var publicationMode = Ts18LauncherIntegrationMode.Disabled
     private var topwayProgressTickerJob: Job? = null
     private val launcherModePreferenceListener =
         SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
             if (
-                key != Ts18LauncherIntegrationMode.PREF_KEY &&
+                key != null &&
+                    key != Ts18LauncherIntegrationMode.PREF_KEY &&
                     key != Ts18LauncherIntegrationMode.STANDARD_PREF_KEY
             ) {
                 return@OnSharedPreferenceChangeListener
             }
-            scope.launch { reconcileTopwayProgressTicker() }
+            scope.launch {
+                val mode = topwayCoordinator.mode
+                if (mode == publicationMode) return@launch
+                publicationMode = mode
+                lastTopwayIsPlaying = playbackManager.progression.isPlaying
+                publishTopwayState("mode-changed", force = true)
+                reconcileTopwayProgressTicker()
+            }
         }
     private val exoHolder = exoHolderFactory.create()
     private val sessionHolder = sessionHolderFactory.create(context, foregroundListener)
@@ -222,6 +231,7 @@ private constructor(
         sessionHolder.attach()
         widgetComponent.attach()
         systemReceiver.attach()
+        publicationMode = topwayCoordinator.mode
         playbackManager.addListener(this)
         prefs.registerOnSharedPreferenceChangeListener(launcherModePreferenceListener)
         publishTopwayState("service-attach", force = true)
@@ -375,7 +385,7 @@ private constructor(
                         playbackManager.playDeferred(DeferredPlayback.RestoreState(play = false))
                     }
                     publishTopwayState("cmd-update", force = true)
-                    widgetComponent.update(force = true)
+                    widgetComponent.update()
                 }
 
                 override fun seekTo(positionMs: Long) {
@@ -406,7 +416,7 @@ private constructor(
         waitJob.cancel()
         playbackManager.removeListener(this)
         systemReceiver.release()
-        topwayCoordinator.clear("service-release")
+        if (publicationMode.observesTopwayPlayback) topwayCoordinator.clear("service-release")
         widgetComponent.release()
         sessionHolder.release()
         exoHolder.release()
@@ -416,6 +426,7 @@ private constructor(
 
     override fun onQueueChanged(queue: List<Song>, index: Int, change: QueueChange) {
         when {
+            !publicationMode.observesTopwayPlayback -> return
             queue.isEmpty() -> topwayCoordinator.clear("queue-empty")
             change.type == QueueChange.Type.SONG || change.type == QueueChange.Type.INDEX ->
                 publishTopwayState("queue-${change.type.name.lowercase()}", force = true)
@@ -434,6 +445,7 @@ private constructor(
 
     override fun onProgressionChanged(progression: Progression) {
         updateAutoStopTimer(progression.isPlaying)
+        if (!publicationMode.observesTopwayPlayback) return
         val playStateChanged = lastTopwayIsPlaying != progression.isPlaying
         lastTopwayIsPlaying = progression.isPlaying
         publishTopwayProgress("progression", force = playStateChanged)
@@ -455,10 +467,10 @@ private constructor(
 
     override fun onRawPlaybackMetadataChanged(
         metadata: org.oxycblt.auxio.playback.state.RawPlaybackMetadata?
-    ) = publishTopwayState("raw-metadata", force = true)
+    ) = publishTopwayState("raw-metadata", force = false)
 
     override fun onSessionEnded() {
-        topwayCoordinator.clear("session-ended")
+        if (publicationMode.observesTopwayPlayback) topwayCoordinator.clear("session-ended")
         foregroundListener.updateForeground(ForegroundListener.Change.MEDIA_SESSION)
     }
 
@@ -466,7 +478,7 @@ private constructor(
         val running = topwayProgressTickerJob?.isActive == true
         when (
             TopwayProgressTickerPolicy.directive(
-                mode = topwayCoordinator.mode,
+                mode = publicationMode,
                 running = running,
                 playing = playbackManager.progression.isPlaying,
             )
@@ -475,10 +487,10 @@ private constructor(
                 topwayProgressTickerJob =
                     scope.launch {
                         while (true) {
+                            delay(TOPWAY_PROGRESS_TICK_MS)
                             if (playbackManager.progression.isPlaying) {
                                 publishTopwayProgress("periodic", force = false)
                             }
-                            delay(TOPWAY_PROGRESS_TICK_MS)
                         }
                     }
             }
@@ -491,6 +503,7 @@ private constructor(
     }
 
     private fun publishTopwayState(reason: String, force: Boolean) {
+        if (!publicationMode.observesTopwayPlayback) return
         val song = playbackManager.currentSong
         if (song != null) {
             val snapshot =
@@ -541,6 +554,7 @@ private constructor(
     }
 
     private fun publishTopwayProgress(reason: String, force: Boolean) {
+        if (!publicationMode.observesTopwayPlayback) return
         val duration =
             playbackManager.currentSong?.durationMs
                 ?: playbackManager.rawPlaybackMetadata?.durationMs

@@ -73,6 +73,7 @@ private constructor(
     }
 
     private val widgetProvider = WidgetProvider()
+    private var renderedRaw: RawPlaybackMetadata? = null
     private val topwayWidgetProvider: Any? =
         if (org.oxycblt.auxio.BuildConfig.TOPWAY_COMPAT_ENABLED) {
             try {
@@ -108,13 +109,9 @@ private constructor(
         imageSettings.registerListener(this)
     }
 
-    /**
-     * Update [WidgetProvider] with the current playback state.
-     *
-     * @param force Forced update for Topway broadcasts regardless of interval or state
-     *   deduplication.
-     */
-    fun update(force: Boolean = false) {
+    /** Update the installed widgets with current playback state. */
+    fun update() {
+        renderedRaw = null
         val song = playbackManager.currentSong
         if (song == null) {
             // A previous asynchronous artwork result must not overwrite the
@@ -122,7 +119,7 @@ private constructor(
             bitmapProvider.release()
             val rawMetadata = playbackManager.rawPlaybackMetadata
             if (rawMetadata != null) {
-                updateRawPlayback(rawMetadata, force)
+                updateRawPlayback(rawMetadata)
                 return
             }
             FloatingTrackMetadataBus.clear()
@@ -198,7 +195,8 @@ private constructor(
         )
     }
 
-    private fun updateRawPlayback(metadata: RawPlaybackMetadata, force: Boolean) {
+    private fun updateRawPlayback(metadata: RawPlaybackMetadata) {
+        renderedRaw = metadata
         FloatingTrackMetadataBus.publish(metadata.displayArtist, metadata.displayTitle)
         val progression = playbackManager.progression
         val isPlaying = progression.isPlaying
@@ -241,30 +239,29 @@ private constructor(
     // --- CALLBACKS ---
 
     // Respond to all major song or player changes that will affect the widget
-    override fun onIndexMoved(index: Int) = update(force = true)
+    override fun onIndexMoved(index: Int) = update()
 
     override fun onQueueChanged(queue: List<Song>, index: Int, change: QueueChange) {
         if (change.type == QueueChange.Type.SONG) {
-            update(force = true)
+            update()
         }
     }
 
-    override fun onQueueReordered(queue: List<Song>, index: Int, isShuffled: Boolean) =
-        update(force = true)
+    override fun onQueueReordered(queue: List<Song>, index: Int, isShuffled: Boolean) = update()
 
     override fun onNewPlayback(
         parent: MusicParent?,
         queue: List<Song>,
         index: Int,
         isShuffled: Boolean,
-    ) = update(force = true)
+    ) = update()
 
     override fun onProgressionChanged(progression: Progression) {
         val playStateChanged = lastRenderedIsPlaying != progression.isPlaying
         val shouldRunFullUpdate =
             playStateChanged || widgetProvider.hasProgressAwareWidgets(context)
         if (shouldRunFullUpdate) {
-            update(force = playStateChanged)
+            update()
         } else {
             lastRenderedIsPlaying = progression.isPlaying
         }
@@ -272,7 +269,16 @@ private constructor(
 
     override fun onRepeatModeChanged(repeatMode: RepeatMode) = update()
 
-    override fun onRawPlaybackMetadataChanged(metadata: RawPlaybackMetadata?) = update(force = true)
+    override fun onRawPlaybackMetadataChanged(metadata: RawPlaybackMetadata?) {
+        // A progression callback may already have rendered this exact acknowledgement.
+        if (
+            metadata != null &&
+                metadata === renderedRaw &&
+                lastRenderedIsPlaying == playbackManager.progression.isPlaying
+        )
+            return
+        update()
+    }
 
     override fun onSessionEnded() = FloatingTrackMetadataBus.clear()
 

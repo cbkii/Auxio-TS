@@ -57,6 +57,10 @@ enum class Ts18LauncherIntegrationMode {
     val diagnosticsOnly: Boolean
         get() = this == DiagnosticsOnly
 
+    /** Diagnostics still observes suppressed publications. Other inactive paths do no work. */
+    internal val observesTopwayPlayback: Boolean
+        get() = sendsTopwayBroadcasts || diagnosticsOnly
+
     /** Whether the standards-first generic DoFun lane is the sole selected integration mode. */
     val usesGenericDofunProfile: Boolean
         get() = this == GenericDofunMedia
@@ -93,16 +97,24 @@ enum class Ts18LauncherIntegrationMode {
         fun resolveStandardMode(
             prefs: SharedPreferences,
             topwayProduct: Boolean,
+        ): Ts18LauncherIntegrationMode =
+            resolveStandardMode(prefs, topwayProduct, prefs.getString(PREF_KEY, null))
+
+        private fun resolveStandardMode(
+            prefs: SharedPreferences,
+            topwayProduct: Boolean,
+            legacyName: String?,
         ): Ts18LauncherIntegrationMode {
+            val standardName = prefs.getString(STANDARD_PREF_KEY, null)
             val persistedStandard =
                 entries
-                    .firstOrNull { it.name == prefs.getString(STANDARD_PREF_KEY, null) }
+                    .firstOrNull { it.name == standardName }
                     ?.takeIf(Ts18LauncherIntegrationMode::isStandardMode)
             if (persistedStandard != null) return persistedStandard
 
             val legacyStandard =
                 entries
-                    .firstOrNull { it.name == prefs.getString(PREF_KEY, null) }
+                    .firstOrNull { it.name == legacyName }
                     ?.takeIf(Ts18LauncherIntegrationMode::isStandardMode)
                     ?: defaultFor(topwayProduct)
             val migrationComplete = prefs.getBoolean(PREF_GENERIC_DEFAULT_MIGRATED, false)
@@ -119,11 +131,12 @@ enum class Ts18LauncherIntegrationMode {
             prefs: SharedPreferences,
             topwayProduct: Boolean,
         ): Ts18LauncherIntegrationMode {
+            val legacyName = prefs.getString(PREF_KEY, null)
             val override =
                 entries
-                    .firstOrNull { it.name == prefs.getString(PREF_KEY, null) }
+                    .firstOrNull { it.name == legacyName }
                     ?.takeUnless(Ts18LauncherIntegrationMode::isStandardMode)
-            return override ?: resolveStandardMode(prefs, topwayProduct)
+            return override ?: resolveStandardMode(prefs, topwayProduct, legacyName)
         }
 
         fun persistStandardMode(prefs: SharedPreferences, mode: Ts18LauncherIntegrationMode) {
