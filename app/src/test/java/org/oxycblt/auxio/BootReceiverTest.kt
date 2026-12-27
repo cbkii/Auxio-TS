@@ -28,6 +28,15 @@ import org.oxycblt.auxio.playback.StartupPlaybackPolicy
 
 class BootReceiverTest {
     @Test
+    fun backgroundPlaybackStartsOnlyTheService() {
+        val route = BootLaunchPolicy.route(BootStartupMode.BACKGROUND_PLAYBACK)
+        assertEquals(BootLaunchPolicy.Route.BACKGROUND_PLAYBACK, route)
+        assertTrue(BootLaunchPolicy.shouldStartCanonicalServiceDirectly(route))
+        assertFalse(BootLaunchPolicy.opensPlayer(route))
+        assertTrue(BootLaunchPolicy.opensPlayer(BootLaunchPolicy.Route.FULL_PLAYER))
+    }
+
+    @Test
     fun `disabled startup does not launch`() {
         val route = BootLaunchPolicy.route(BootStartupMode.DISABLED)
         assertEquals(BootLaunchPolicy.Route.DISABLED, route)

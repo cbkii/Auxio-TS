@@ -134,15 +134,17 @@ Leave this off during first setup. Enable it after normal songs, albums and arti
 
 | Setting | Recommended starting value | What it changes |
 | --- | --- | --- |
-| When the head unit starts | Do nothing | Choose **Open Auxio-TS** or **Restore floating controls only** **[beta]** after normal startup is stable. |
+| When the head unit starts | Do nothing | Choose **Play in background** with launch autoplay on for music at boot without opening a window. Background Ready prepares paused. |
 | Display over other apps permission | Allow only for floating controls **[beta]** | Opens Android's permission screen for the floating overlay. |
 | Car Floating Controls | Off initially **[beta]** | Enables the movable playback overlay. |
 | Launch to Now Playing | Optional | Opens the playback screen without starting audio. |
 | Autoplay when Auxio-TS launches | Off initially | Starts playback when Auxio-TS opens. |
-| Always play immediately | Off initially | Starts audio even when the previous session was paused. |
+| Always play immediately | Off initially | With launch autoplay on, reopening the app also resumes a paused queue. Returning from Recents does not. |
 | Preserve play/pause state | On | Keeps the current playing or paused state when navigating the queue. |
 | Stop playback when Auxio-TS is closed | Off for normal car use | Turning it on stops playback when the app is removed from recents. |
 | Volume normalisation | Optional | Applies ReplayGain when suitable tags exist. |
+
+On upgrade, an existing Do nothing setting with both autoplay switches on migrates once to Play in background. Selecting Do nothing again keeps boot silent. Other boot modes are preserved.
 
 Test startup changes after a normal app restart before testing a full device reboot or ACC sleep and wake.
 

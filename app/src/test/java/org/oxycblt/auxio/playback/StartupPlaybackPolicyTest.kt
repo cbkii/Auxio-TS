@@ -28,6 +28,17 @@ import org.oxycblt.auxio.playback.state.DeferredPlayback
 class StartupPlaybackPolicyTest {
 
     @Test
+    fun reopeningRequiresBothSwitchesAndANewLaunch() {
+        assertNull(StartupPlaybackPolicy.restoreActionForReentry(true, true, true))
+        assertNull(StartupPlaybackPolicy.restoreActionForReentry(true, false, false))
+        assertNull(StartupPlaybackPolicy.restoreActionForReentry(false, true, false))
+        val action =
+            requireNotNull(StartupPlaybackPolicy.restoreActionForReentry(true, true, false))
+        assertTrue(action.play && action.startup)
+        assertEquals(StartupPlaybackPolicy.restoreActionForBoot(true), action)
+    }
+
+    @Test
     fun `passive cold preparation restores paused without choosing arbitrary music`() {
         val action = StartupPlaybackPolicy.restoreActionForBackgroundReady(hasCurrentMedia = false)
         assertEquals(DeferredPlayback.RestoreState(play = false), action)

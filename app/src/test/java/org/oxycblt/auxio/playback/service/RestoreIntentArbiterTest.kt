@@ -27,6 +27,28 @@ import org.oxycblt.auxio.playback.state.DeferredPlayback
 
 class RestoreIntentArbiterTest {
     @Test
+    fun bootRechecksAudioAtAttachAndHonoursLaterControls() {
+        var clear = true
+        val arbiter = RestoreIntentArbiter(startupAudioAvailable = { clear })
+        val boot = org.oxycblt.auxio.playback.StartupPlaybackPolicy.restoreActionForBoot(true)
+        arbiter.begin(boot)
+        clear = false
+        val blocked = arbiter.finish()
+        assertFalse(blocked.play)
+        assertEquals(DeferredPlayback.ShuffleAll(play = false), blocked.fallback)
+        clear = true
+        arbiter.begin(boot)
+        arbiter.updatePlay(false)
+        val paused = arbiter.finish()
+        assertFalse(paused.play)
+        assertEquals(DeferredPlayback.ShuffleAll(play = false), paused.fallback)
+        arbiter.begin(boot)
+        arbiter.updatePlay(true)
+        clear = false
+        assertTrue(arbiter.finish().play)
+    }
+
+    @Test
     fun `expired bounded restore stays silent and drops fallback`() {
         var now = 100L
         val arbiter = RestoreIntentArbiter(elapsedMs = { now })

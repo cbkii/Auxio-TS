@@ -50,7 +50,11 @@ class BootReceiver : BroadcastReceiver() {
         }
 
         val launchRoute = BootLaunchPolicy.route(BootStartupMode.resolve(context))
-        if (launchRoute == BootLaunchPolicy.Route.DISABLED) {
+        if (
+            launchRoute == BootLaunchPolicy.Route.DISABLED ||
+                (launchRoute == BootLaunchPolicy.Route.BACKGROUND_PLAYBACK &&
+                    !playbackSettings.autoplayOnLaunch)
+        ) {
             L.d("Autostart disabled, ignoring boot")
             return
         }
@@ -101,7 +105,7 @@ class BootReceiver : BroadcastReceiver() {
             return
         }
 
-        // Background Ready and Full-player both initialise the one canonical playback/library
+        // All remaining routes initialise the one canonical playback/library
         // service. Background Ready always restores paused and never launches MainActivity.
         // Full-player keeps the historical presentation path while preserving playback ownership in
         // the service itself. Android 15+ may restrict BOOT_COMPLETED mediaPlayback foreground
@@ -136,9 +140,7 @@ class BootReceiver : BroadcastReceiver() {
             }
         }
 
-        if (launchRoute == BootLaunchPolicy.Route.BACKGROUND_READY) {
-            return
-        }
+        if (!BootLaunchPolicy.opensPlayer(launchRoute)) return
 
         // Attempt to show the activity UI for head-unit use. Background activity starts may be
         // silently blocked on Android 10+ without throwing, so this is best-effort presentation.
@@ -158,6 +160,7 @@ internal object BootLaunchPolicy {
     enum class Route {
         DISABLED,
         BACKGROUND_READY,
+        BACKGROUND_PLAYBACK,
         FLOATING_CONTROLS_ONLY,
         FULL_PLAYER,
     }
@@ -166,6 +169,7 @@ internal object BootLaunchPolicy {
         when (mode) {
             BootStartupMode.DISABLED -> Route.DISABLED
             BootStartupMode.BACKGROUND_READY -> Route.BACKGROUND_READY
+            BootStartupMode.BACKGROUND_PLAYBACK -> Route.BACKGROUND_PLAYBACK
             BootStartupMode.FULL_PLAYER -> Route.FULL_PLAYER
             BootStartupMode.FLOATING_CONTROLS_ONLY -> Route.FLOATING_CONTROLS_ONLY
         }
@@ -175,5 +179,9 @@ internal object BootLaunchPolicy {
 
     /** Whether BootReceiver itself owns the canonical service start for this route. */
     fun shouldStartCanonicalServiceDirectly(route: Route): Boolean =
-        route == Route.FULL_PLAYER || route == Route.BACKGROUND_READY
+        route == Route.FULL_PLAYER ||
+            route == Route.BACKGROUND_READY ||
+            route == Route.BACKGROUND_PLAYBACK
+
+    fun opensPlayer(route: Route): Boolean = route == Route.FULL_PLAYER
 }

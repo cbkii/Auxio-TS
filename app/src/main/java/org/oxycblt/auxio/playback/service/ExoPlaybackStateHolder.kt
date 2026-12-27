@@ -131,7 +131,8 @@ class ExoPlaybackStateHolder(
     private val fastResumeSaveMutex = Mutex()
     @Volatile private var currentRestoreJob: Job? = null
     @Volatile private var restoreGeneration = 0L
-    private val restoreIntentArbiter = RestoreIntentArbiter()
+    private val restoreIntentArbiter =
+        RestoreIntentArbiter(startupAudioAvailable = ::startupAudioAvailable)
     // Main-thread owner of a bounded HOME request waiting for decoder readiness. No audio
     // focus or playWhenReady is acquired until STATE_READY inside the original deadline.
     private val homePlayGate = HomePlayDeadlineGate { android.os.SystemClock.elapsedRealtime() }
@@ -436,6 +437,18 @@ class ExoPlaybackStateHolder(
 
     override fun handleDeferred(action: DeferredPlayback): Boolean {
         if (action is DeferredPlayback.RestoreState) {
+            if (action.startup) {
+                // The dashboard can already own a prepared decoder even with empty UI mirrors.
+                // Never rewind it or take another source's focus for automatic playback.
+                if (player.currentMediaItem != null) {
+                    if (action.play && !player.playWhenReady && startupAudioAvailable())
+                        playing(true)
+                    return true
+                }
+                if (action.play && !startupAudioAvailable()) {
+                    return handleDeferred(DeferredPlayback.RestoreState(play = false))
+                }
+            }
             if (!action.play && action.fallback == null && ownsPlaybackWork) {
                 traceTransport("prepare-joined")
                 return true
@@ -546,6 +559,9 @@ class ExoPlaybackStateHolder(
                 }
             }
     }
+
+    private fun startupAudioAvailable(): Boolean =
+        audioManager.mode == AudioManager.MODE_NORMAL && !audioManager.isMusicActive
 
     private fun startPrimitiveQueueRestore(action: DeferredPlayback.RestoreState) {
         traceTransport("prepare-admitted")
@@ -2853,6 +2869,7 @@ class ExoPlaybackStateHolder(
             skipDelta = skipDelta,
             fallback = fallback,
             deadlineElapsedMs = deadlineElapsedMs,
+            startup = startup,
         )
 
     override fun cancelDeferredRestore() {

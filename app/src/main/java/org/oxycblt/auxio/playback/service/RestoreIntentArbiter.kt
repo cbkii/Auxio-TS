@@ -29,6 +29,7 @@ import org.oxycblt.auxio.playback.state.DeferredPlayback
  */
 internal class RestoreIntentArbiter(
     private val maxAbsoluteSkip: Int = DEFAULT_MAX_ABSOLUTE_SKIP,
+    private val startupAudioAvailable: () -> Boolean = { true },
     private val elapsedMs: () -> Long = { android.os.SystemClock.elapsedRealtime() },
 ) {
     data class Snapshot(
@@ -39,9 +40,11 @@ internal class RestoreIntentArbiter(
         val fallback: DeferredPlayback?,
         val version: Long,
         val deadlineElapsedMs: Long? = null,
+        val startup: Boolean = false,
     )
 
     private var active = false
+    private var startup = false
     private var play = false
     private var skipDelta = 0
     private var seekPositionMs: Long? = null
@@ -64,6 +67,7 @@ internal class RestoreIntentArbiter(
             // A bounded Play joins an unbounded Play that is already owed (boot autoplay, a
             // media key, the app's own button). Its deadline may drop only its own request.
             val unboundedPlayOwed = !started && play && deadlineElapsedMs == null
+            startup = action.startup && (!play || startup)
             play = true
             if (!unboundedPlayOwed || action.deadlineElapsedMs == null) {
                 deadlineElapsedMs = action.deadlineElapsedMs
@@ -85,6 +89,7 @@ internal class RestoreIntentArbiter(
     @Synchronized
     fun updatePlay(playing: Boolean): Boolean {
         if (!active) return false
+        startup = false
         play = playing
         deadlineElapsedMs = null // A newer explicit source Play/Pause supersedes the old deadline.
         version += 1
@@ -118,10 +123,11 @@ internal class RestoreIntentArbiter(
         return true
     }
 
-    @Synchronized
-    fun snapshot(): Snapshot {
+    @Synchronized fun snapshot(): Snapshot = snapshotLocked(play)
+
+    private fun snapshotLocked(allowPlay: Boolean): Snapshot {
         val expired = deadlineElapsedMs?.let { elapsedMs() >= it } == true
-        val effectivePlay = play && !expired
+        val effectivePlay = allowPlay && !expired
         // Fallback is executed as its own command. It must carry the latest Pause too,
         // including when Pause supersedes a bounded HOME Play during a slow restore.
         val effectiveFallback =
@@ -143,12 +149,14 @@ internal class RestoreIntentArbiter(
             effectiveFallback,
             version,
             deadlineElapsedMs,
+            startup,
         )
     }
 
     @Synchronized
     fun finish(): Snapshot {
-        val result = snapshot()
+        // A call or another player may have started during storage I/O.
+        val result = snapshotLocked(play && (!startup || startupAudioAvailable()))
         clearLocked()
         return result
     }
@@ -162,6 +170,7 @@ internal class RestoreIntentArbiter(
 
     private fun clearLocked() {
         active = false
+        startup = false
         play = false
         skipDelta = 0
         seekPositionMs = null

@@ -371,6 +371,45 @@ class PrimitiveTransportOwnerTest {
     }
 
     @Test
+    fun deliberateReopenPlaysPreparedQueueOnceWithoutRewind() {
+        playing = false
+        val item = items[index]
+        val action =
+            requireNotNull(
+                org.oxycblt.auxio.playback.StartupPlaybackPolicy.restoreActionForReentry(
+                    true,
+                    true,
+                    false,
+                )
+            )
+        assertTrue(holder.handleDeferred(action))
+        assertTrue(playing)
+        assertTrue(holder.handleDeferred(action))
+        assertSame(item, items[index])
+        assertEquals(2300L, position)
+        assertEquals(0, prepares)
+        assertNull(ReflectionHelpers.getField<Any?>(holder, "currentRestoreJob"))
+        holder.playing(false)
+        holder.handleDeferred(DeferredPlayback.RestoreState(play = false))
+        assertFalse(playing)
+    }
+
+    @Test
+    fun bootDoesNotInterruptAnotherSourceOrCall() {
+        playing = false
+        val audio = ReflectionHelpers.getField<AudioManager>(holder, "audioManager")
+        val boot = org.oxycblt.auxio.playback.StartupPlaybackPolicy.restoreActionForBoot(true)
+        shadowOf(audio).setIsMusicActive(true)
+        holder.handleDeferred(boot)
+        assertFalse(playing)
+        shadowOf(audio).setIsMusicActive(false)
+        audio.mode = AudioManager.MODE_IN_COMMUNICATION
+        holder.handleDeferred(boot)
+        assertFalse(playing)
+        assertNull(ReflectionHelpers.getField<Any?>(holder, "currentRestoreJob"))
+    }
+
+    @Test
     fun temporaryLossStopsHomeAndOrdinaryPlayUntilGain() {
         forwardFocusCommands = true
         ReflectionHelpers.setField(holder, "sessionOngoing", true)

@@ -27,10 +27,13 @@ import org.oxycblt.auxio.R
 enum class BootStartupMode(val persistedValue: String) {
     DISABLED("none"),
     BACKGROUND_READY("background_ready"),
+    BACKGROUND_PLAYBACK("background_playback"),
     FULL_PLAYER("open_auxio"),
     FLOATING_CONTROLS_ONLY("floating_only");
 
     companion object {
+        private const val MIGRATED_PLAYBACK = "auxio_boot_playback_resolved"
+
         fun fromPersisted(value: String?): BootStartupMode? =
             entries.firstOrNull { it.persistedValue == value }
 
@@ -48,7 +51,23 @@ enum class BootStartupMode(val persistedValue: String) {
                         null,
                     )
                 )
-            if (explicit != null) return explicit
+            if (explicit != null) {
+                // Older versions had no playback-only boot option. Resolve the paired opt-in
+                // once. A subsequent choice of Do nothing must always win.
+                if (explicit != DISABLED || preferences.contains(MIGRATED_PLAYBACK)) return explicit
+                val immediate =
+                    preferences.getBoolean(
+                        context.getString(R.string.set_key_autoplay_on_launch),
+                        false,
+                    ) &&
+                        preferences.getBoolean(
+                            context.getString(R.string.set_key_always_play_immediately),
+                            false,
+                        )
+                val migrated = if (immediate) BACKGROUND_PLAYBACK else DISABLED
+                persist(preferences, context, migrated)
+                return migrated
+            }
 
             val legacy =
                 when {
@@ -68,11 +87,15 @@ enum class BootStartupMode(val persistedValue: String) {
 
         fun persist(preferences: SharedPreferences, context: Context, mode: BootStartupMode) {
             preferences.edit {
+                putBoolean(MIGRATED_PLAYBACK, true)
                 putString(
                     context.getString(R.string.set_key_head_unit_startup_mode),
                     mode.persistedValue,
                 )
-                putBoolean(context.getString(R.string.set_key_autostart_on_boot), mode != DISABLED)
+                putBoolean(
+                    context.getString(R.string.set_key_autostart_on_boot),
+                    mode != DISABLED && mode != BACKGROUND_PLAYBACK,
+                )
                 putBoolean(
                     context.getString(R.string.set_key_autostart_floating_only),
                     mode == FLOATING_CONTROLS_ONLY,

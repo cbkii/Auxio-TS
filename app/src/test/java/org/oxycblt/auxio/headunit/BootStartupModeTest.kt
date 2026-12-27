@@ -40,6 +40,41 @@ class BootStartupModeTest {
     private val floatingKey = context.getString(R.string.set_key_autostart_floating_only)
 
     @Test
+    fun pairedOptInUpgradesOnceAndRespectsSubsequentDisable() {
+        prefs
+            .edit()
+            .clear()
+            .putString(startupKey, "none")
+            .putBoolean(context.getString(R.string.set_key_autoplay_on_launch), true)
+            .putBoolean(context.getString(R.string.set_key_always_play_immediately), true)
+            .commit()
+        assertEquals(BootStartupMode.BACKGROUND_PLAYBACK, BootStartupMode.resolve(prefs, context))
+        assertEquals("background_playback", prefs.getString(startupKey, null))
+        assertFalse(prefs.getBoolean(bootKey, true))
+        assertFalse(prefs.getBoolean(floatingKey, true))
+        BootStartupMode.persist(prefs, context, BootStartupMode.DISABLED)
+        assertEquals(BootStartupMode.DISABLED, BootStartupMode.resolve(prefs, context))
+    }
+
+    @Test
+    fun noImplicitUpgradeForSingleSwitchOrPausedPreparation() {
+        prefs
+            .edit()
+            .clear()
+            .putString(startupKey, "none")
+            .putBoolean(context.getString(R.string.set_key_autoplay_on_launch), true)
+            .commit()
+        assertEquals(BootStartupMode.DISABLED, BootStartupMode.resolve(prefs, context))
+        prefs
+            .edit()
+            .putBoolean(context.getString(R.string.set_key_always_play_immediately), true)
+            .commit()
+        assertEquals(BootStartupMode.DISABLED, BootStartupMode.resolve(prefs, context))
+        prefs.edit().putString(startupKey, "background_ready").commit()
+        assertEquals(BootStartupMode.BACKGROUND_READY, BootStartupMode.resolve(prefs, context))
+    }
+
+    @Test
     fun `legacy full-player choice migrates once and stays idempotent`() {
         prefs.edit().clear().putBoolean(bootKey, true).putBoolean(floatingKey, false).commit()
 

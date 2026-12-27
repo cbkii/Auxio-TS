@@ -36,6 +36,7 @@ object StartupPlaybackPolicy {
      */
     fun restoreActionForLaunch(autoplayOnLaunch: Boolean): DeferredPlayback.RestoreState =
         DeferredPlayback.RestoreState(
+            startup = true,
             play = autoplayOnLaunch,
             fallback = DeferredPlayback.ShuffleAll(play = autoplayOnLaunch),
         )
@@ -49,9 +50,18 @@ object StartupPlaybackPolicy {
      */
     fun restoreActionForBoot(autoplayOnLaunch: Boolean): DeferredPlayback.RestoreState =
         DeferredPlayback.RestoreState(
+            startup = true,
             play = autoplayOnLaunch,
             fallback = DeferredPlayback.ShuffleAll(play = autoplayOnLaunch),
         )
+
+    /** Only a new launcher intent can opt a warm, paused session back into playback. */
+    fun restoreActionForReentry(
+        autoplayOnLaunch: Boolean,
+        immediate: Boolean,
+        fromHistory: Boolean,
+    ): DeferredPlayback.RestoreState? =
+        if (autoplayOnLaunch && immediate && !fromHistory) restoreActionForLaunch(true) else null
 
     /** An empty service restores paused without choosing arbitrary fallback music. */
     fun restoreActionForBackgroundReady(): DeferredPlayback.RestoreState =

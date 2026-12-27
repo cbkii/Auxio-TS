@@ -376,6 +376,7 @@ sealed interface DeferredPlayback {
         val skipDelta: Int = 0,
         val fallback: DeferredPlayback? = null,
         val deadlineElapsedMs: Long? = null,
+        val startup: Boolean = false,
     ) : DeferredPlayback
 
     /**

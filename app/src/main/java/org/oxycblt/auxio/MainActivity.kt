@@ -109,14 +109,19 @@ class MainActivity : AppCompatActivity() {
             )
 
             if (!startIntentAction(intent)) {
-                // No intent action to do, restore the previously saved state.
-                // Only autoplay on the first resume (cold launch) so that returning to the app
-                // from the background does not force playback to resume after the user paused it.
-                val action =
-                    StartupPlaybackPolicy.restoreActionForLaunch(
-                        playbackSettings.autoplayOnLaunch && isFirstResume
-                    )
-                playbackModel.playDeferred(action)
+                // History, recreation and boot presentation only join existing work. The
+                // boot service owns its own playback request.
+                val deliberate =
+                    isFirstResume &&
+                        HeadUnitRoutePolicy.isGenericLauncherAction(intent?.action) &&
+                        (intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) == 0
+                playbackModel.playDeferred(
+                    if (deliberate)
+                        StartupPlaybackPolicy.restoreActionForLaunch(
+                            playbackSettings.autoplayOnLaunch
+                        )
+                    else StartupPlaybackPolicy.restoreActionForBackgroundReady()
+                )
                 if (
                     HeadUnitRoutePolicy.shouldRequestGenericStartupRoute(
                         isFirstResume,
@@ -153,6 +158,12 @@ class MainActivity : AppCompatActivity() {
             // MainActivity is singleTask. A second explicit launcher/DoFun tap therefore arrives
             // here instead of through onCreate/onResume's cold-launch route. Route by the explicit
             // launcher origin itself rather than depending on startIntentAction's handled result.
+            StartupPlaybackPolicy.restoreActionForReentry(
+                    playbackSettings.autoplayOnLaunch,
+                    playbackSettings.alwaysPlayImmediately,
+                    (intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) != 0,
+                )
+                ?.let { playbackModel.playDeferred(it) }
             L.d("Warm launcher entry requesting generic route action=${intent.action}")
             startupPanelCoordinator.requestUserLauncherRoute()
         }
