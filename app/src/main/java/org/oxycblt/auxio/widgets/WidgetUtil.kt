@@ -77,6 +77,7 @@ fun RemoteViews.setLayoutDirection(@IdRes viewId: Int, layoutDirection: Int) {
 fun AppWidgetManager.updateAppWidgetCompat(
     context: Context,
     component: ComponentName,
+    widgetIds: IntArray,
     views: Map<SizeF, RemoteViews>,
 ) {
     check(views.isNotEmpty()) { "Must provide a non-empty map" }
@@ -87,7 +88,7 @@ fun AppWidgetManager.updateAppWidgetCompat(
         // Backport adaptive widgets to API 21+.
         // Each app widget has independent dimensions, so we iterate through them all
         // and do this for each.
-        for (id in getAppWidgetIds(component)) {
+        for (id in widgetIds) {
             val options = getAppWidgetOptions(id)
 
             // Depending on the device orientation, the size of the app widget will be

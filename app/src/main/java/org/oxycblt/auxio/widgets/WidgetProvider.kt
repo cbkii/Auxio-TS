@@ -91,6 +91,17 @@ class WidgetProvider : AppWidgetProvider() {
         }
 
         val awm = AppWidgetManager.getInstance(context)
+        val component = ComponentName(context, this::class.java)
+        // This provider is separate from the maintained Topway publication path.
+        // Avoid building eight layouts and their PendingIntents for zero hosts.
+        val widgetIds =
+            try {
+                awm.getAppWidgetIds(component)
+            } catch (e: RuntimeException) {
+                L.w(e, "Unable to query widget hosts")
+                return
+            }
+        if (widgetIds.isEmpty()) return
 
         // Create and configure each possible layout for the widget. These dimensions seem
         // arbitrary, but they are actually the minimum dimensions required to fit all of
@@ -111,30 +122,30 @@ class WidgetProvider : AppWidgetProvider() {
         // This is the order in which we will disable cover art layouts if they exceed the
         // maximum bitmap memory usage. (See the comment in the loop below for more info.)
         val victims =
-            mutableSetOf(
-                R.layout.widget_wafer_thin,
-                R.layout.widget_wafer_wide,
-                R.layout.widget_pane_thin,
-                R.layout.widget_pane_wide,
-                R.layout.widget_docked_thin,
-                R.layout.widget_docked_wide,
-            )
+            intArrayOf(
+                    R.layout.widget_wafer_thin,
+                    R.layout.widget_wafer_wide,
+                    R.layout.widget_pane_thin,
+                    R.layout.widget_pane_wide,
+                    R.layout.widget_docked_thin,
+                    R.layout.widget_docked_wide,
+                )
+                .iterator()
 
-        // Manually update AppWidgetManager with the new views.
-        val component = ComponentName(context, this::class.java)
-        while (victims.size > 0) {
+        // Each failed attempt must consume a cover or leave the loop.
+        while (true) {
             try {
-                awm.updateAppWidgetCompat(context, component, views)
+                awm.updateAppWidgetCompat(context, component, widgetIds, views)
                 L.d("Successfully updated RemoteViews layout")
                 return
             } catch (e: IllegalArgumentException) {
-                val msg = e.message ?: return
-                if (
-                    !msg.startsWith(
+                val bitmapLimit =
+                    e.message?.startsWith(
                         "RemoteViews for widget update exceeds maximum bitmap memory usage"
-                    )
-                ) {
-                    throw e
+                    ) == true
+                if (!bitmapLimit || !victims.hasNext()) {
+                    L.w(e, "Unable to publish widget layouts")
+                    break
                 }
                 // Some android devices on Android 12-14 suffer from a bug where the maximum bitmap
                 // size calculation does not factor in bitmaps shared across multiple RemoteView
@@ -142,18 +153,13 @@ class WidgetProvider : AppWidgetProvider() {
                 // To mitigate an outright crash, progressively disable layouts that contain cover
                 // art
                 // in order of least to most commonly used until it actually works.
-                val victim = victims.first()
-                val view = views.entries.find { it.value.layoutId == victim } ?: continue
-                view.value.discardCover(context)
-                victims.remove(victim)
-            } catch (e: Exception) {
-                // Layout update failed, gracefully degrade to the default widget.
-                L.w("Unable to update widget: $e")
-                reset(context, uiSettings)
+                val victim = victims.nextInt()
+                views.values.find { it.layoutId == victim }?.discardCover(context)
+            } catch (e: RuntimeException) {
+                L.w(e, "Unable to update widget")
+                break
             }
         }
-        // We flat-out cannot fit the bitmap into the widget. Weird.
-        L.w("Unable to update widget: Bitmap too large")
         reset(context, uiSettings)
     }
 
@@ -165,8 +171,12 @@ class WidgetProvider : AppWidgetProvider() {
     fun reset(context: Context, uiSettings: UISettings) {
         L.d("Using default layout")
         val layout = newDefaultLayout(context, uiSettings)
-        AppWidgetManager.getInstance(context)
-            .updateAppWidget(ComponentName(context, this::class.java), layout)
+        try {
+            AppWidgetManager.getInstance(context)
+                .updateAppWidget(ComponentName(context, this::class.java), layout)
+        } catch (e: RuntimeException) {
+            L.w(e, "Default widget layout unavailable")
+        }
     }
 
     /** Whether there is at least one pane-sized widget instance that renders timeline/progress. */

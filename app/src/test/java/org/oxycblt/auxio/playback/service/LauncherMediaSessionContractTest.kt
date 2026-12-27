@@ -18,6 +18,8 @@
 
 package org.oxycblt.auxio.playback.service
 
+import android.appwidget.AppWidgetManager
+import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.media.AudioManager
@@ -29,6 +31,7 @@ import android.os.Bundle
 import android.os.SystemClock
 import android.support.v4.media.MediaMetadataCompat
 import android.support.v4.media.session.MediaSessionCompat
+import android.widget.RemoteViews
 import androidx.test.core.app.ApplicationProvider
 import coil3.ImageLoader
 import java.lang.reflect.Proxy
@@ -56,6 +59,7 @@ import org.oxycblt.auxio.playback.state.RawPlaybackMetadata
 import org.oxycblt.auxio.playback.state.RepeatMode
 import org.oxycblt.auxio.ui.UISettings
 import org.oxycblt.auxio.widgets.WidgetComponent
+import org.oxycblt.auxio.widgets.WidgetProvider
 import org.oxycblt.musikr.Album
 import org.oxycblt.musikr.Artist
 import org.oxycblt.musikr.Genre
@@ -143,6 +147,40 @@ class LauncherMediaSessionContractTest {
     fun tearDown() {
         holder.release()
         imageLoader.shutdown()
+    }
+
+    @Test
+    @Config(shadows = [WidgetPublications::class])
+    fun `generic widget skips absent hosts and bounds every layout failure`() {
+        val framework = Shadow.extract<WidgetPublications>(AppWidgetManager.getInstance(context))
+        val widget = WidgetProvider()
+        val state =
+            WidgetComponent.PlaybackState.fromRaw(rawTrack(), false, RepeatMode.NONE, false, 0L)
+        var settingsReads = 0
+        val settings =
+            proxy<UISettings> { _, _ ->
+                settingsReads++
+                false
+            }
+        widget.update(context, settings, state)
+        assertEquals(0, settingsReads)
+        assertEquals(0, framework.updates)
+        framework.ids = intArrayOf(12)
+        widget.update(context, settings, state)
+        assertEquals(1, framework.updates)
+        assertEquals(2, framework.queries)
+        framework.failure = IllegalStateException("host unavailable")
+        widget.update(context, settings, state)
+        assertEquals(2, framework.updates)
+        assertEquals(1, framework.resets)
+        framework.failure =
+            IllegalArgumentException(
+                "RemoteViews for widget update exceeds maximum bitmap memory usage"
+            )
+        widget.update(context, settings, state)
+        assertEquals(9, framework.updates)
+        assertEquals(2, framework.resets)
+        assertEquals(4, framework.queries)
     }
 
     @Test
@@ -622,6 +660,34 @@ class LauncherMediaSessionContractTest {
                 else -> invoke(method.name, args)
             }
         } as T
+}
+
+@Implements(AppWidgetManager::class)
+class WidgetPublications {
+    var ids = intArrayOf()
+    var queries = 0
+    var updates = 0
+    var resets = 0
+    var failure: RuntimeException? = null
+
+    @Implementation
+    fun getAppWidgetIds(component: ComponentName): IntArray {
+        queries++
+        return ids
+    }
+
+    @Implementation fun getAppWidgetOptions(id: Int) = Bundle()
+
+    @Implementation
+    fun updateAppWidget(id: Int, views: RemoteViews) {
+        updates++
+        failure?.let { throw it }
+    }
+
+    @Implementation
+    fun updateAppWidget(component: ComponentName, views: RemoteViews) {
+        resets++
+    }
 }
 
 /**

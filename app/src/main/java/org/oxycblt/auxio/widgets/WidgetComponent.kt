@@ -117,6 +117,9 @@ private constructor(
     fun update(force: Boolean = false) {
         val song = playbackManager.currentSong
         if (song == null) {
+            // A previous asynchronous artwork result must not overwrite the
+            // new raw track or resurrect an empty session.
+            bitmapProvider.release()
             val rawMetadata = playbackManager.rawPlaybackMetadata
             if (rawMetadata != null) {
                 updateRawPlayback(rawMetadata, force)
@@ -136,9 +139,10 @@ private constructor(
         )
 
         // Note: Store these values here so they remain consistent once the bitmap is loaded.
-        val isPlaying = playbackManager.progression.isPlaying
+        val progression = playbackManager.progression
+        val isPlaying = progression.isPlaying
         lastRenderedIsPlaying = isPlaying
-        val elapsedMs = playbackManager.progression.calculateElapsedPositionMs()
+        val elapsedMs = progression.calculateElapsedPositionMs()
         val repeatMode = playbackManager.repeatMode
         val isShuffled = playbackManager.isShuffled
         L.d("Updating widget with new playback state")
@@ -187,7 +191,6 @@ private constructor(
                             isShuffled = isShuffled,
                             positionMs = elapsedMs,
                         )
-                    L.d("Bitmap loaded, uploading state $state")
                     widgetProvider.update(context, uiSettings, state)
                     updateTopwayWidget(state)
                 }
@@ -197,9 +200,10 @@ private constructor(
 
     private fun updateRawPlayback(metadata: RawPlaybackMetadata, force: Boolean) {
         FloatingTrackMetadataBus.publish(metadata.displayArtist, metadata.displayTitle)
-        val isPlaying = playbackManager.progression.isPlaying
+        val progression = playbackManager.progression
+        val isPlaying = progression.isPlaying
         lastRenderedIsPlaying = isPlaying
-        val elapsedMs = playbackManager.progression.calculateElapsedPositionMs()
+        val elapsedMs = progression.calculateElapsedPositionMs()
         val repeatMode = playbackManager.repeatMode
         val isShuffled = playbackManager.isShuffled
         val state =
