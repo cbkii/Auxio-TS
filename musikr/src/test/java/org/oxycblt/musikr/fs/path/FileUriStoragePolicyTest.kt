@@ -78,6 +78,45 @@ class FileUriStoragePolicyTest {
         assertEquals("Music/Album/song.flac", path.components.unixString)
     }
 
+    @Test
+    fun `Music alias stays internal even when the symlink and volume roster are absent`() {
+        val factory = pathFactory()
+        val alias =
+            requireNotNull(factory.unpackFileUri(Uri.parse("file:///sdcard/Music/song.mp3")))
+        assertSame(InternalVolume, alias.volume)
+        assertEquals("Music/song.mp3", alias.components.unixString)
+        assertNull(factory.unpackFileUri(Uri.parse("file:///sdcard2/Music/song.mp3")))
+    }
+
+    @Test
+    fun `unlisted USB stays separate from internal Music`() {
+        val usb =
+            requireNotNull(pathFactory().unpackFileUri(Uri.parse("file:///storage/usbdisk0/Music")))
+        assertEquals(Volume.ThirdParty(Uri.parse("file:///storage/usbdisk0/Music")), usb.volume)
+    }
+
+    @Test
+    fun `missing provider rows and ordinary content URIs allow stream fallback`() {
+        val factory = pathFactory()
+        assertNull(factory.unpackDocumentUri(Uri.parse("content://picker/playlist.m3u")))
+        assertNull(
+            factory.unpackDocumentUri(
+                Uri.parse("content://com.android.providers.downloads.documents/document/17")
+            )
+        )
+        assertNull(factory.unpackDocumentTreeUri(Uri.parse("content://picker/not-a-tree")))
+        val primary =
+            requireNotNull(
+                factory.unpackDocumentUri(
+                    Uri.parse(
+                        "content://com.android.externalstorage.documents/document/primary%3AMusic%2Fmix.m3u"
+                    )
+                )
+            )
+        assertSame(InternalVolume, primary.volume)
+        assertEquals("Music/mix.m3u", primary.components.unixString)
+    }
+
     private fun pathFactory(): DocumentPathFactory {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val volumeManager =
