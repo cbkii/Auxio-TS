@@ -91,3 +91,9 @@ To reseed the baseline intentionally:
 5. run **Upstream Auxio Monitor** on `dev` to confirm either silent no-change behaviour or one issue for newer upstream changes.
 
 Do not reseed the baseline to avoid reviewing a real upstream change unless that decision is documented and intentional.
+
+## TS18 review through 5f23379
+
+- [Report #284](https://github.com/cbkii/Auxio-TS/issues/284) covered the interval through [f243bce](https://github.com/OxygenCobalt/Auxio/commit/f243bceab0b55fdae7462723a3d14e7eec21a432). The TS player already avoids per-frame widget work and preserves its own queue, decoder and media browser. Keep disc header changes separate from playback recovery.
+- [Report #291](https://github.com/cbkii/Auxio-TS/issues/291) covered the next interval through [a4ce8f4](https://github.com/OxygenCobalt/Auxio/commit/a4ce8f4d925cac92655e4bf18f0c6ac5fedc4c59). Size the shuffle deque from the timeline and edit the private permutation directly during a move. The 1,069-item regression checks the previous snapshot, current item, position and prepare count. Adapt missing picker and provider handling for primary storage and optional removable sources. Retain the TS Media3 fork, release workflows and URI identity rules.
+- [5f23379](https://github.com/OxygenCobalt/Auxio/commit/5f23379437f4c0cc2af3585b78307d2f8aff287b) bounds queue publication. Keep the existing TS window with absolute item IDs, including the active item. Exercise long queues and transitions from raw restore to the canonical library on API 29 and on the unit before claiming physical qualification.

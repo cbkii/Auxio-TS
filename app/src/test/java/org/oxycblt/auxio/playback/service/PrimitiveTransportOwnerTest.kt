@@ -706,6 +706,27 @@ class PrimitiveTransportOwnerTest {
     }
 
     @Test
+    fun largeShuffledMoveLeavesPreviousSnapshotAndDecoderIntact() {
+        ReflectionHelpers.setField(holder, "activePrimitiveWindow", null)
+        val songs = List(1069) { songAt(it + 1) }
+        items.clear()
+        items.addAll(songs.map(::mediaItemOf))
+        index = 534
+        val decoder = items[index]
+        shuffleEnabled = true
+        shuffleOrder = BetterShuffleOrder(IntArray(songs.size) { songs.lastIndex - it })
+        val before = holder.resolveQueue()
+        holder.move(index, 0, StateAck.Move(index, 0))
+        val after = holder.resolveQueue()
+        assertEquals(songs.reversed(), before.resolveSongs())
+        assertEquals(songs[index], after.resolveSongs().first())
+        assertEquals(0, after.resolveIndex())
+        assertSame(decoder, items[index])
+        assertEquals(2300L, position)
+        assertEquals(0, prepares)
+    }
+
+    @Test
     fun nonAdjacentMovesShiftIntermediateSongsWithoutChangingTheDecoder() {
         ReflectionHelpers.setField(holder, "activePrimitiveWindow", null)
         val songs = List(4) { songAt(it + 1) }

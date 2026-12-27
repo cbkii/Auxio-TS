@@ -2281,7 +2281,7 @@ class ExoPlaybackStateHolder(
         if (player.shuffleModeEnabled) {
             // Move within the visible permutation. The canonical playlist, decoder
             // identity and original order after leaving shuffle must stay intact.
-            val order = player.unscrambleQueueIndices().toMutableList()
+            val order = player.unscrambleQueueIndices()
             if (order.size != count) return
             order.add(to, order.removeAt(from))
             player.setShuffleOrder(BetterShuffleOrder(order.toIntArray()))
@@ -3368,12 +3368,11 @@ class ExoPlaybackStateHolder(
         else index
     }
 
-    private fun Player.unscrambleQueueIndices(): List<Int> {
+    // Each traversal owns its permutation. A move can edit it without copying the whole queue.
+    private fun Player.unscrambleQueueIndices(): ArrayDeque<Int> {
         val timeline = currentTimeline
-        if (timeline.isEmpty) {
-            return emptyList()
-        }
-        val queue = ArrayDeque<Int>()
+        val queue = ArrayDeque<Int>(timeline.windowCount)
+        if (timeline.isEmpty) return queue
         val currentMediaItemIndex = currentMediaItemIndex
         queue.add(currentMediaItemIndex)
         var firstMediaItemIndex = currentMediaItemIndex
