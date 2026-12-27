@@ -114,7 +114,7 @@ class MainActivity : AppCompatActivity() {
                 val deliberate =
                     isFirstResume &&
                         HeadUnitRoutePolicy.isGenericLauncherAction(intent?.action) &&
-                        (intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) == 0
+                        !intent.fromHistory()
                 playbackModel.playDeferred(
                     if (deliberate)
                         StartupPlaybackPolicy.restoreActionForLaunch(
@@ -161,13 +161,16 @@ class MainActivity : AppCompatActivity() {
             StartupPlaybackPolicy.restoreActionForReentry(
                     playbackSettings.autoplayOnLaunch,
                     playbackSettings.alwaysPlayImmediately,
-                    (intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) != 0,
+                    intent.fromHistory(),
                 )
                 ?.let { playbackModel.playDeferred(it) }
             L.d("Warm launcher entry requesting generic route action=${intent.action}")
             startupPanelCoordinator.requestUserLauncherRoute()
         }
     }
+
+    private fun Intent.fromHistory(): Boolean =
+        flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0
 
     private fun setupTheme() {
         // Apply the theme configuration.
