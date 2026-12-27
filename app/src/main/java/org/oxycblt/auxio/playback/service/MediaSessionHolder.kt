@@ -268,9 +268,11 @@ private constructor(
             QueueChange.Type.MAPPING -> {}
             // Index changed, ensure playback state's index changes.
             QueueChange.Type.INDEX -> invalidateSessionState()
-            // Song changed, ensure metadata changes.
-            QueueChange.Type.SONG ->
+            // Removing the current last song can also move the active index.
+            QueueChange.Type.SONG -> {
                 updateMediaMetadata(playbackManager.currentSong, playbackManager.parent)
+                invalidateSessionState()
+            }
         }
     }
 

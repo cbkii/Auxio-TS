@@ -22,6 +22,7 @@ import android.content.Context
 import android.media.MediaMetadata
 import android.media.session.MediaSession
 import android.media.session.PlaybackState
+import android.net.Uri
 import android.os.Bundle
 import android.os.SystemClock
 import android.support.v4.media.MediaMetadataCompat
@@ -50,6 +51,12 @@ import org.oxycblt.auxio.playback.state.Progression
 import org.oxycblt.auxio.playback.state.QueueChange
 import org.oxycblt.auxio.playback.state.RawPlaybackMetadata
 import org.oxycblt.auxio.playback.state.RepeatMode
+import org.oxycblt.musikr.Album
+import org.oxycblt.musikr.Artist
+import org.oxycblt.musikr.Genre
+import org.oxycblt.musikr.Music
+import org.oxycblt.musikr.Song
+import org.oxycblt.musikr.tag.interpret.Naming
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.Implementation
@@ -72,6 +79,7 @@ class LauncherMediaSessionContractTest {
     private var progression = Progression.nil()
     private var shuffled = false
     private var index = 6
+    private var queue = emptyList<Song>()
     private val commands = mutableListOf<Pair<String, Any?>>()
 
     @Before
@@ -82,13 +90,13 @@ class LauncherMediaSessionContractTest {
         val manager =
             proxy<PlaybackStateManager> { method, args ->
                 when (method) {
-                    "getCurrentSong",
+                    "getCurrentSong" -> queue.getOrNull(index)
                     "getParent",
                     "getQueueWindow" -> null
                     "getRawPlaybackMetadata" -> raw
-                    "getOwnsPlaybackWork" -> raw != null
+                    "getOwnsPlaybackWork" -> raw != null || queue.isNotEmpty()
                     "getProgression" -> progression
-                    "getQueue" -> emptyList<Any>()
+                    "getQueue" -> queue
                     "getIndex" -> index
                     "getRepeatMode" -> RepeatMode.NONE
                     "isShuffled" -> shuffled
@@ -369,6 +377,30 @@ class LauncherMediaSessionContractTest {
     }
 
     @Test
+    fun `removing the current last song immediately publishes the remaining active index`() {
+        queue = listOf(song(1), song(2))
+        index = 1
+        holder.onNewPlayback(null, queue, index, false)
+        val output = publication()
+        assertEquals(1L, output.publishedState?.activeQueueItemId)
+
+        queue = queue.take(1)
+        index = 0
+        holder.onQueueChanged(
+            queue,
+            index,
+            QueueChange(QueueChange.Type.SONG, UpdateInstructions.Remove(1, 1)),
+        )
+
+        assertEquals(0L, output.publishedQueue?.single()?.queueId)
+        assertEquals(0L, output.publishedState?.activeQueueItemId)
+        assertEquals(
+            "Track 1",
+            publishedMetadata().getString(MediaMetadataCompat.METADATA_KEY_TITLE),
+        )
+    }
+
+    @Test
     fun `one primitive window change publishes one session state`() {
         raw = rawTrack()
         holder.onRawPlaybackMetadataChanged(raw)
@@ -444,6 +476,41 @@ class LauncherMediaSessionContractTest {
         return requireNotNull(
             MediaMetadataCompat.fromMediaMetadata(publishingSession.publishedMetadata)
         )
+    }
+
+    private fun song(id: Int): Song {
+        fun uid(type: Char) =
+            requireNotNull(Music.UID.fromString("ua${type}00000000-0000-0000-0000-00000000000$id"))
+        val naming = Naming.simple()
+        val artist =
+            proxy<Artist> { method, _ ->
+                when (method) {
+                    "getUid" -> uid('r')
+                    "getName" -> naming.name("Artist", null)
+                    else -> null
+                }
+            }
+        val album =
+            proxy<Album> { method, _ ->
+                when (method) {
+                    "getUid" -> uid('a')
+                    "getName" -> naming.name("Album", null)
+                    "getArtists" -> listOf(artist)
+                    else -> null
+                }
+            }
+        return proxy { method, _ ->
+            when (method) {
+                "getUid" -> uid('s')
+                "getName" -> naming.name("Track $id", null)
+                "getAlbum" -> album
+                "getArtists" -> listOf(artist)
+                "getGenres" -> emptyList<Genre>()
+                "getUri" -> Uri.parse("content://test/track/$id")
+                "getDurationMs" -> 180000L
+                else -> null
+            }
+        }
     }
 
     private fun rawTrack() =
