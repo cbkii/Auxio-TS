@@ -860,7 +860,7 @@ class PlaybackStateManagerImpl @Inject constructor() : PlaybackStateManager {
 
         when (ack) {
             is StateAck.IndexMoved -> {
-                val rawQueue = stateHolder.resolveQueue()
+                val rawQueue = stateHolder.resolveQueueAfterSeek(stateMirror.rawQueue)
                 stateMirror = stateMirror.copy(index = rawQueue.resolveIndex(), rawQueue = rawQueue)
                 listeners.forEach { it.onIndexMoved(stateMirror.index) }
             }

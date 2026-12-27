@@ -60,6 +60,9 @@ interface PlaybackStateHolder {
      */
     fun resolveQueue(): RawQueue
 
+    /** Reuse a mirrored playlist only for an index change with matching player identity. */
+    fun resolveQueueAfterSeek(previous: RawQueue): RawQueue = resolveQueue()
+
     /** Active bounded primitive queue window, or null for a normal fully hydrated queue. */
     val primitiveQueueWindow: QueueWindow?
 

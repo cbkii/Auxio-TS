@@ -80,6 +80,7 @@ class PrimitiveTransportOwnerTest {
     private var playbackState = Player.STATE_READY
     private var effectId = 7
     private var skipsOnFailure = 0
+    private var itemReads = 0
     private var shuffleOrder: ShuffleOrder? = null
     private var rememberPause = true
     private var rewindWithPrev = false
@@ -173,7 +174,10 @@ class PrimitiveTransportOwnerTest {
                         null
                     }
                     "getMediaItemCount" -> items.size
-                    "getMediaItemAt" -> items[args!![0] as Int]
+                    "getMediaItemAt" -> {
+                        itemReads++
+                        items[args!![0] as Int]
+                    }
                     "getRepeatMode" -> Player.REPEAT_MODE_OFF
                     "getPlaybackState" -> playbackState
                     "getAudioSessionId" -> effectId
@@ -545,6 +549,26 @@ class PrimitiveTransportOwnerTest {
                 if (shuffle) requireNotNull(shuffleOrder).getPreviousIndex(i)
                 else super.getPreviousWindowIndex(i, r, false)
         }
+
+    @Test
+    fun advancingInACanonicalQueueReusesOnlyTheMatchingPlaylist() {
+        ReflectionHelpers.setField(holder, "activePrimitiveWindow", null)
+        val songs = List(5) { songAt(it + 1) }
+        items.clear()
+        items.addAll(songs.map(::mediaItemOf))
+        val original = holder.resolveQueue()
+        itemReads = 0
+        index = 2
+        val advanced = holder.resolveQueueAfterSeek(original)
+        assertSame(original.heap, advanced.heap)
+        assertEquals(2, advanced.resolveIndex())
+        assertEquals(0, itemReads)
+        items[index] = mediaItemOf(songs[4])
+        val replaced = holder.resolveQueueAfterSeek(advanced)
+        assertNotSame(original.heap, replaced.heap)
+        assertSame(songs[4], replaced.heap[index])
+        assertEquals(5, itemReads)
+    }
 
     @Test
     fun nonAdjacentMovesShiftIntermediateSongsWithoutChangingTheDecoder() {

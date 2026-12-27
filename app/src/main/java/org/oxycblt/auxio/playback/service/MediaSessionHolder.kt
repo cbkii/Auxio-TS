@@ -251,6 +251,14 @@ private constructor(
     // --- PLAYBACKSTATEMANAGER OVERRIDES ---
 
     override fun onIndexMoved(index: Int) {
+        val queue = playbackManager.queue
+        if (
+            queue.size > SESSION_QUEUE_LIMIT &&
+                (index < firstQueueId + SESSION_QUEUE_MARGIN && firstQueueId > 0L ||
+                    index > lastQueueId - SESSION_QUEUE_MARGIN && lastQueueId < queue.lastIndex)
+        ) {
+            updateQueue(queue)
+        }
         updateMediaMetadata(playbackManager.currentSong, playbackManager.parent)
         invalidateSessionState()
     }
@@ -656,9 +664,14 @@ private constructor(
                         )
                     )
                 } else {
-                    queue.mapIndexed { i, song ->
+                    // Remote clients need nearby songs, not a copy of the whole USB
+                    // library on each edit. IDs and command extras stay absolute.
+                    val count = minOf(SESSION_QUEUE_LIMIT, queue.size)
+                    val first = (index.toInt() - count / 2).coerceIn(0, queue.size - count)
+                    List(count) { offset ->
+                        val i = first + offset
                         val description =
-                            song.toMediaDescription(
+                            queue[i].toMediaDescription(
                                 context,
                                 { putInt(MediaSessionInterface.KEY_QUEUE_POS, i) },
                             )
@@ -667,7 +680,7 @@ private constructor(
                 }
             L.d("Uploading ${items.size} songs to MediaSession queue")
             mediaSession.setQueue(items)
-            // IDs are either the one raw index or the contiguous mapIndexed range.
+            // IDs are either the one raw index or the contiguous canonical window.
             firstQueueId = items.firstOrNull()?.queueId ?: 0L
             lastQueueId = items.lastOrNull()?.queueId ?: -1L
             publishedRawItem = raw
@@ -884,6 +897,8 @@ private constructor(
     }
 
     companion object {
+        private const val SESSION_QUEUE_LIMIT = 128
+        private const val SESSION_QUEUE_MARGIN = 16
         private const val ACTION_LEGACY_META_CHANGED = "com.android.music.metachanged"
         private const val ACTION_LEGACY_PLAYSTATE_CHANGED = "com.android.music.playstatechanged"
         internal val emptyMetadata =

@@ -390,20 +390,43 @@ class ExoPlaybackStateHolder(
         if (activePrimitiveWindow != null) return RawQueue.nil()
         // Canonical MediaItem tags already own this queue. A temporarily unavailable
         // browse library must not erase the identity of an existing decoding timeline.
-        val heap = (0 until player.mediaItemCount).map { player.getMediaItemAt(it) }
         val currentPlayerIndex = player.currentMediaItemIndex
-        val songs = heap.map { item -> item.song ?: retainedSong(item) }
-        if (songs.any { it == null }) {
-            L.w("Canonical queue contains unresolved player items after handoff")
-            return RawQueue.nil()
-        }
+        val songs =
+            List(player.mediaItemCount) { i ->
+                val item = player.getMediaItemAt(i)
+                item.song
+                    ?: retainedSong(item)
+                    ?: run {
+                        L.w("Canonical queue contains unresolved player items after handoff")
+                        return RawQueue.nil()
+                    }
+            }
         val shuffledMapping =
             if (player.shuffleModeEnabled) {
                 player.unscrambleQueueIndices()
             } else {
                 emptyList()
             }
-        return RawQueue(songs.filterNotNull(), shuffledMapping, currentPlayerIndex)
+        return RawQueue(songs, shuffledMapping, currentPlayerIndex)
+    }
+
+    override fun resolveQueueAfterSeek(previous: RawQueue): RawQueue {
+        // IndexMoved is a transport acknowledgement only. Every structural edit
+        // publishes its own new queue. Retain the mirror when the decoder agrees.
+        val i = player.currentMediaItemIndex
+        val current = player.currentMediaItem
+        if (
+            activePrimitiveWindow == null &&
+                rawFastResumeItem == null &&
+                current != null &&
+                i in previous.heap.indices &&
+                previous.heap.size == player.mediaItemCount &&
+                previous.isShuffled == player.shuffleModeEnabled &&
+                (current.song ?: retainedSong(current)) === previous.heap[i]
+        ) {
+            return previous.copy(heapIndex = i)
+        }
+        return resolveQueue()
     }
 
     override fun handleDeferred(action: DeferredPlayback): Boolean {
@@ -2112,13 +2135,7 @@ class ExoPlaybackStateHolder(
             navigatePrimitive(index, !playbackSettings.rememberPause || player.playWhenReady)
             return
         }
-        val indices = player.unscrambleQueueIndices()
-        if (index !in indices.indices) {
-            L.w("Ignoring goto with out-of-bounds index $index for ${indices.size} items")
-            return
-        }
-
-        val trueIndex = indices[index]
+        val trueIndex = queuePlayerIndex(index) ?: return
         player.seekTo(trueIndex, C.TIME_UNSET)
         if (!playbackSettings.rememberPause) {
             player.play()
@@ -2189,23 +2206,17 @@ class ExoPlaybackStateHolder(
             }
             return
         }
-        val indices = player.unscrambleQueueIndices()
-        if (from !in indices.indices || to !in indices.indices) {
-            L.w("Ignoring move with out-of-bounds indices [$from, $to] for ${indices.size} items")
-            return
-        }
-
-        val trueFrom = indices[from]
-        val trueTo = indices[to]
-        when {
-            trueFrom > trueTo -> {
-                player.moveMediaItem(trueFrom, trueTo)
-                player.moveMediaItem(trueTo + 1, trueFrom)
-            }
-            trueTo > trueFrom -> {
-                player.moveMediaItem(trueFrom, trueTo)
-                player.moveMediaItem(trueTo - 1, trueFrom)
-            }
+        val count = player.mediaItemCount
+        if (from !in 0 until count || to !in 0 until count || from == to) return
+        if (player.shuffleModeEnabled) {
+            // Move within the visible permutation. The canonical playlist, decoder
+            // identity and original order after leaving shuffle must stay intact.
+            val order = player.unscrambleQueueIndices().toMutableList()
+            if (order.size != count) return
+            order.add(to, order.removeAt(from))
+            player.setShuffleOrder(BetterShuffleOrder(order.toIntArray()))
+        } else {
+            player.moveMediaItem(from, to)
         }
         playbackManager.ack(this, ack)
         deferSave()
@@ -2221,13 +2232,7 @@ class ExoPlaybackStateHolder(
             }
             return
         }
-        val indices = player.unscrambleQueueIndices()
-        if (at !in indices.indices) {
-            L.w("Ignoring remove with out-of-bounds index $at for ${indices.size} items")
-            return
-        }
-
-        val trueIndex = indices[at]
+        val trueIndex = queuePlayerIndex(at) ?: return
         val songWillChange = player.currentMediaItemIndex == trueIndex
         player.removeMediaItem(trueIndex)
         if (songWillChange && !playbackSettings.rememberPause) {
@@ -3232,6 +3237,12 @@ class ExoPlaybackStateHolder(
 
     private val MediaItem.song: Song?
         get() = this.localConfiguration?.tag as? Song?
+
+    private fun queuePlayerIndex(index: Int): Int? {
+        if (index !in 0 until player.mediaItemCount) return null
+        return if (player.shuffleModeEnabled) player.unscrambleQueueIndices().getOrNull(index)
+        else index
+    }
 
     private fun Player.unscrambleQueueIndices(): List<Int> {
         val timeline = currentTimeline
