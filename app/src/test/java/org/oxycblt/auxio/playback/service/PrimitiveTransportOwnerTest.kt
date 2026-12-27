@@ -21,13 +21,17 @@ package org.oxycblt.auxio.playback.service
 import android.app.Application
 import android.content.Context
 import android.media.AudioManager
+import android.media.audiofx.AudioEffect
 import android.net.Uri
 import android.os.Looper
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
+import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
+import androidx.media3.common.Timeline
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.source.ShuffleOrder
 import java.lang.reflect.Method
 import java.lang.reflect.Proxy
 import java.util.concurrent.CountDownLatch
@@ -73,6 +77,10 @@ class PrimitiveTransportOwnerTest {
     private var playing = true
     private var forwardFocusCommands = false
     private var prepares = 0
+    private var playbackState = Player.STATE_READY
+    private var effectId = 7
+    private var skipsOnFailure = 0
+    private var shuffleOrder: ShuffleOrder? = null
     private var rememberPause = true
     private var rewindWithPrev = false
     private var descriptor =
@@ -100,6 +108,10 @@ class PrimitiveTransportOwnerTest {
         val context: Context = RuntimeEnvironment.getApplication()
         val manager =
             proxy<PlaybackStateManager> { method, args ->
+                if (method.name == "next") {
+                    skipsOnFailure++
+                    holder.next()
+                }
                 if (forwardFocusCommands && method.name == "playing") {
                     holder.playing(args!![0] as Boolean)
                 }
@@ -163,8 +175,20 @@ class PrimitiveTransportOwnerTest {
                     "getMediaItemCount" -> items.size
                     "getMediaItemAt" -> items[args!![0] as Int]
                     "getRepeatMode" -> Player.REPEAT_MODE_OFF
-                    "getPlaybackState" -> Player.STATE_READY
-                    "getAudioSessionId" -> 7
+                    "getPlaybackState" -> playbackState
+                    "getAudioSessionId" -> effectId
+                    "getCurrentTimeline" -> queueTimeline()
+                    "setShuffleOrder" -> {
+                        shuffleOrder = args!![0] as ShuffleOrder
+                        null
+                    }
+                    "moveMediaItem" -> {
+                        val current = items[index]
+                        val moved = items.removeAt(args!![0] as Int)
+                        items.add(args[1] as Int, moved)
+                        index = items.indexOfFirst { it === current }
+                        null
+                    }
                     "setMediaItems" -> {
                         items.clear()
                         items.addAll((args!![0] as List<*>).filterIsInstance<MediaItem>())
@@ -411,6 +435,145 @@ class PrimitiveTransportOwnerTest {
             Thread.sleep(10L)
         }
         assertEquals(1, ended)
+    }
+
+    private fun missingTrack() =
+        PlaybackException("missing track", null, PlaybackException.ERROR_CODE_IO_FILE_NOT_FOUND)
+
+    @Test
+    fun passivePrepareFailureKeepsTheQueueSilentAndAnExplicitRetryCanReopenTheDecoder() {
+        rememberPause = false
+        playing = false
+        val queue = items.toList()
+        holder.onPlayerError(missingTrack())
+        playbackState = Player.STATE_IDLE
+        assertFalse(playing)
+        assertEquals(0, skipsOnFailure)
+        assertEquals(0, prepares)
+        assertEquals(0, index)
+        assertEquals(queue, items)
+        assertFalse(holder.isAudioFocusHeld)
+
+        holder.playing(true)
+        assertTrue(playing)
+        assertEquals(1, prepares)
+        assertEquals(0, index)
+    }
+
+    @Test
+    fun failedDecoderCannotSpendPendingHomePlayOnAnotherItemOrLaterReadyCallback() {
+        rememberPause = false
+        playing = false
+        playbackState = Player.STATE_BUFFERING
+        holder.playingBefore(android.os.SystemClock.elapsedRealtime() + 5000L)
+        holder.onPlayerError(missingTrack())
+        playbackState = Player.STATE_READY
+        holder.onPlaybackStateChanged(playbackState)
+        assertFalse(playing)
+        assertEquals(0, skipsOnFailure)
+        assertEquals(0, prepares)
+        assertEquals(0, index)
+    }
+
+    @Test
+    fun failingActiveQueueCannotCycleForeverWithoutAnyAdvancingAudio() {
+        rememberPause = false
+        repeat(8) { holder.onPlayerError(missingTrack()) }
+        assertTrue(skipsOnFailure <= 1)
+        assertTrue(prepares <= 1)
+        assertFalse(playing)
+        assertFalse(holder.isAudioFocusHeld)
+    }
+
+    @Test
+    fun pauseSupersedesTheBufferedSeekWithACurrentSave() {
+        ReflectionHelpers.setField(holder, "sessionOngoing", true)
+        holder.seekTo(7800)
+        val old = ReflectionHelpers.getField<kotlinx.coroutines.Job>(holder, "currentSaveJob")
+        holder.playing(false)
+        val current = ReflectionHelpers.getField<kotlinx.coroutines.Job>(holder, "currentSaveJob")
+        assertNotSame(old, current)
+        assertTrue(old.isCancelled)
+        assertTrue(current.isActive)
+        assertFalse(playing)
+        assertEquals(7800L, position)
+    }
+
+    @Test
+    fun effectsFollowTheActualOpenedSessionAcrossIdChangesAndPause() {
+        val application = shadowOf(RuntimeEnvironment.getApplication())
+        val before = application.broadcastIntents.size
+        effectId = C.AUDIO_SESSION_ID_UNSET
+        holder.onPlayWhenReadyChanged(true, Player.PLAY_WHEN_READY_CHANGE_REASON_USER_REQUEST)
+        for (id in listOf(7, 7, 23)) {
+            effectId = id
+            holder.onAudioSessionIdChanged(id)
+        }
+        playing = false
+        holder.onPlayWhenReadyChanged(false, Player.PLAY_WHEN_READY_CHANGE_REASON_USER_REQUEST)
+        effectId = 29
+        holder.onAudioSessionIdChanged(effectId)
+        val open = AudioEffect.ACTION_OPEN_AUDIO_EFFECT_CONTROL_SESSION
+        val close = AudioEffect.ACTION_CLOSE_AUDIO_EFFECT_CONTROL_SESSION
+        val events =
+            application.broadcastIntents
+                .drop(before)
+                .filter { it.action == open || it.action == close }
+                .map { it.action to it.getIntExtra(AudioEffect.EXTRA_AUDIO_SESSION, -1) }
+        assertEquals(listOf(open to 7, close to 7, open to 23, close to 23), events)
+    }
+
+    private fun queueTimeline() =
+        object : Timeline() {
+            override fun getWindowCount() = items.size
+
+            override fun getPeriodCount() = items.size
+
+            override fun getPeriod(i: Int, p: Period, ids: Boolean) = p
+
+            override fun getWindow(i: Int, w: Window, projection: Long) = w
+
+            override fun getIndexOfPeriod(uid: Any) = uid as Int
+
+            override fun getUidOfPeriod(i: Int): Any = i
+
+            override fun getNextWindowIndex(i: Int, r: Int, shuffle: Boolean) =
+                if (shuffle) requireNotNull(shuffleOrder).getNextIndex(i)
+                else super.getNextWindowIndex(i, r, false)
+
+            override fun getPreviousWindowIndex(i: Int, r: Int, shuffle: Boolean) =
+                if (shuffle) requireNotNull(shuffleOrder).getPreviousIndex(i)
+                else super.getPreviousWindowIndex(i, r, false)
+        }
+
+    @Test
+    fun nonAdjacentMovesShiftIntermediateSongsWithoutChangingTheDecoder() {
+        ReflectionHelpers.setField(holder, "activePrimitiveWindow", null)
+        val songs = List(4) { songAt(it + 1) }
+        items.clear()
+        items.addAll(songs.map(::mediaItemOf))
+        index = 1
+        val decoder = items[index]
+        holder.move(0, 3, StateAck.Move(0, 3))
+        assertEquals(
+            listOf(songs[1], songs[2], songs[3], songs[0]),
+            holder.resolveQueue().resolveSongs(),
+        )
+        assertSame(decoder, items[index])
+        holder.move(3, 0, StateAck.Move(3, 0))
+        assertEquals(songs, holder.resolveQueue().resolveSongs())
+        assertSame(decoder, items[index])
+        shuffleEnabled = true
+        shuffleOrder = BetterShuffleOrder(intArrayOf(2, 0, 3, 1))
+        holder.move(3, 0, StateAck.Move(3, 0))
+        val moved = holder.resolveQueue()
+        assertEquals(listOf(songs[1], songs[2], songs[0], songs[3]), moved.resolveSongs())
+        assertEquals(0, moved.resolveIndex())
+        assertSame(decoder, items[index])
+        shuffleEnabled = false
+        assertEquals(songs, holder.resolveQueue().resolveSongs())
+        assertEquals(2300L, position)
+        assertEquals(0, prepares)
     }
 
     @Test

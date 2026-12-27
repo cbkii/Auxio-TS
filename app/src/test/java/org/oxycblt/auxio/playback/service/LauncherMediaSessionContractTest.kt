@@ -401,6 +401,58 @@ class LauncherMediaSessionContractTest {
     }
 
     @Test
+    fun `large canonical sessions publish a bounded queue with absolute identifiers`() {
+        val first = song(1)
+        val second = song(2)
+        queue = List(5000) { if (it % 2 == 0) first else second }
+        index = 2400
+        holder.onNewPlayback(null, queue, index, false)
+        val output = publication()
+        fun checkWindow() {
+            val published = requireNotNull(output.publishedQueue)
+            assertTrue("published ${published.size} items", published.size in 1..128)
+            val active = published.single { it.queueId == index.toLong() }
+            assertEquals(
+                index,
+                active.description.extras?.getInt(MediaSessionInterface.KEY_QUEUE_POS),
+            )
+            assertEquals(index.toLong(), output.publishedState?.activeQueueItemId)
+            assertEquals(
+                (published.first().queueId..published.last().queueId).toList(),
+                published.map { it.queueId },
+            )
+        }
+        checkWindow()
+        val before = output.queueCount
+        repeat(30) {
+            index++
+            holder.onIndexMoved(index)
+            checkWindow()
+        }
+        assertEquals(before, output.queueCount)
+        for (jump in listOf(0, 4999, 2000)) {
+            index = jump
+            holder.onIndexMoved(index)
+            checkWindow()
+        }
+        queue = queue.reversed()
+        holder.onQueueReordered(queue, index, true)
+        checkWindow()
+        assertEquals(
+            "Track 2",
+            output.publishedQueue!!.single { it.queueId == index.toLong() }.description.title,
+        )
+        queue = emptyList()
+        raw = rawTrack()
+        holder.onNewPlayback(null, queue, index, false)
+        assertRawQueue()
+        index = -1
+        raw = null
+        holder.onRawPlaybackMetadataChanged(null)
+        assertTrue(output.publishedQueue.isNullOrEmpty())
+    }
+
+    @Test
     fun `one primitive window change publishes one session state`() {
         raw = rawTrack()
         holder.onRawPlaybackMetadataChanged(raw)
