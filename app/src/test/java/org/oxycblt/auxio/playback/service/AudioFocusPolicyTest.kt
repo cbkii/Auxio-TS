@@ -59,7 +59,24 @@ class AudioFocusPolicyTest {
                 AudioFocusPolicy.State(wasPlayingBeforeTransientLoss = true),
                 isPlaying = false,
             )
+        assertTrue(decision.pause)
         assertEquals(true, decision.rememberTransientPlayback)
+    }
+
+    @Test
+    fun duckDuringTransientInterruptionPreservesOnlyExistingIntent() {
+        for (buffering in listOf(false, true)) {
+            val decision =
+                AudioFocusPolicy.decide(
+                    AudioFocusPolicy.Event.LOSS_TRANSIENT_CAN_DUCK,
+                    AudioFocusPolicy.State(wasPlayingBeforeTransientLoss = true),
+                    isPlaying = !buffering,
+                    bufferingPlay = buffering,
+                )
+            assertFalse(decision.pause)
+            assertFalse(decision.resume)
+            assertEquals(true, decision.rememberTransientPlayback)
+        }
     }
 
     @Test

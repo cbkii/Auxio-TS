@@ -134,7 +134,7 @@ Leave this off during first setup. Enable it after normal songs, albums and arti
 
 | Setting | Recommended starting value | What it changes |
 | --- | --- | --- |
-| When the head unit starts | Do nothing | Choose **Play in background** with launch autoplay on for music at boot without opening a window. Background Ready prepares paused. |
+| When the head unit starts | Do nothing | Choose **Background Ready** to prepare a paused queue without opening a window. Choose **Play in background** with launch autoplay on to start music at boot without opening a window. |
 | Display over other apps permission | Allow only for floating controls **[beta]** | Opens Android's permission screen for the floating overlay. |
 | Car Floating Controls | Off initially **[beta]** | Enables the movable playback overlay. |
 | Launch to Now Playing | Optional | Opens the playback screen without starting audio. |

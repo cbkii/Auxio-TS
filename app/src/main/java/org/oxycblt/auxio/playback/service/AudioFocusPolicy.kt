@@ -61,8 +61,8 @@ object AudioFocusPolicy {
                     Decision(
                         pause = false,
                         volume = DUCKED_VOLUME,
-                        // Ducking never pauses playback, so gain must only restore volume.
-                        rememberTransientPlayback = false,
+                        // A duck neither creates nor cancels an earlier focus pause.
+                        rememberTransientPlayback = state.wasPlayingBeforeTransientLoss,
                     )
                 } else {
                     Decision(pause = false, volume = NORMAL_VOLUME)

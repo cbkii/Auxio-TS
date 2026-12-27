@@ -142,6 +142,22 @@ class TopwayLauncherIntegrationCoordinatorTest {
     }
 
     @Test
+    fun leavingBroadcastModeRetiresPublishedMetadataAndProgressOnce() {
+        val context = RecordingContext(baseContext)
+        val owner = coordinator(context, Ts18LauncherIntegrationMode.TopwayBroadcastOnly)
+        owner.publishMetadata(snapshot("One"), "initial")
+        owner.publishProgress(1000L, 10000L, "initial", force = true)
+        owner.mode = Ts18LauncherIntegrationMode.AndroidMediaSessionOnly
+        owner.publishMetadata(snapshot("Two"), "suppressed", force = true)
+        owner.mode = Ts18LauncherIntegrationMode.Disabled
+        assertEquals(2, context.broadcasts.countImplicit(TopwayMusicContract.ACTION_MUSIC_INFO))
+        assertEquals(
+            2,
+            context.broadcasts.countImplicit(TopwayMusicContract.ACTION_PROGRESS_DURATION),
+        )
+    }
+
+    @Test
     fun `mode gates outgoing broadcasts`() {
         val disabledContext = RecordingContext(baseContext)
         coordinator(disabledContext, Ts18LauncherIntegrationMode.Disabled)

@@ -106,6 +106,7 @@ class PrimitiveTransportOwnerTest {
     private var rejectReorder = false
     private var reorderCalls = 0
     private var callbackOnTopologyMutation = false
+    private var moveAcknowledgements = 0
     private var synchronousCallbacks = 0
     private var publicationsDuringCommit = 0
     private val fastSnapshotWrites = java.util.concurrent.atomic.AtomicInteger()
@@ -118,6 +119,8 @@ class PrimitiveTransportOwnerTest {
                 if (method.name == "play" && args?.lastOrNull() is Boolean) {
                     fallbackDirections.add(args.last() as Boolean)
                 }
+                if (method.name == "ack" && args?.lastOrNull() is StateAck.Move)
+                    moveAcknowledgements++
                 if (method.name == "next") {
                     skipsOnFailure++
                     holder.next()
@@ -716,6 +719,9 @@ class PrimitiveTransportOwnerTest {
         shuffleEnabled = true
         shuffleOrder = BetterShuffleOrder(IntArray(songs.size) { songs.lastIndex - it })
         val before = holder.resolveQueue()
+        holder.move(index, index, StateAck.Move(index, index))
+        assertEquals(1, moveAcknowledgements)
+        assertEquals(before.resolveSongs(), holder.resolveQueue().resolveSongs())
         holder.move(index, 0, StateAck.Move(index, 0))
         val after = holder.resolveQueue()
         assertEquals(songs.reversed(), before.resolveSongs())

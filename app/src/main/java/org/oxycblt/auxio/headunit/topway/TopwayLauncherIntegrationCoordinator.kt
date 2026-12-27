@@ -56,6 +56,16 @@ constructor(
                 topwayProduct = BuildConfig.TOPWAY_COMPAT_ENABLED,
             )
         set(value) {
+            // Retire this publisher's last display while the previous mode still permits it.
+            if (
+                !value.sendsTopwayBroadcasts &&
+                    mode.sendsTopwayBroadcasts &&
+                    (lastMetadata != null || lastProgress != null)
+            ) {
+                clear("mode-exit")
+                lastProgress = null
+                lastProgressAtMs = 0L
+            }
             prefs.edit {
                 if (value.isStandardMode) {
                     putString(Ts18LauncherIntegrationMode.STANDARD_PREF_KEY, value.name)

@@ -75,6 +75,20 @@ class BootStartupModeTest {
     }
 
     @Test
+    fun freshExplicitDisableBeforeFirstResolveStaysSilent() {
+        prefs
+            .edit()
+            .clear()
+            .putBoolean(context.getString(R.string.set_key_autoplay_on_launch), true)
+            .putBoolean(context.getString(R.string.set_key_always_play_immediately), true)
+            .commit()
+        BootStartupMode.persist(prefs, context, BootStartupMode.DISABLED)
+        repeat(2) {
+            assertEquals(BootStartupMode.DISABLED, BootStartupMode.resolve(prefs, context))
+        }
+    }
+
+    @Test
     fun `legacy full-player choice migrates once and stays idempotent`() {
         prefs.edit().clear().putBoolean(bootKey, true).putBoolean(floatingKey, false).commit()
 

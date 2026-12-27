@@ -2277,7 +2277,11 @@ class ExoPlaybackStateHolder(
             return
         }
         val count = player.mediaItemCount
-        if (from !in 0 until count || to !in 0 until count || from == to) return
+        if (from !in 0 until count || to !in 0 until count) return
+        if (from == to) {
+            playbackManager.ack(this, ack)
+            return
+        }
         if (player.shuffleModeEnabled) {
             // Move within the visible permutation. The canonical playlist, decoder
             // identity and original order after leaving shuffle must stay intact.
