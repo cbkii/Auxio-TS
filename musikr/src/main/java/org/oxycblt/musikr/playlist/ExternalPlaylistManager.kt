@@ -20,6 +20,8 @@ package org.oxycblt.musikr.playlist
 
 import android.content.Context
 import android.net.Uri
+import android.os.OperationCanceledException
+import kotlinx.coroutines.CancellationException
 import org.oxycblt.musikr.Playlist
 import org.oxycblt.musikr.fs.Components
 import org.oxycblt.musikr.fs.Path
@@ -115,6 +117,10 @@ private class ExternalPlaylistManagerImpl(
                 newName = newName.replace(Regex("\\s+"), " ")
                 return ImportedPlaylist(newName, imported.paths)
             }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: OperationCanceledException) {
+            throw e
         } catch (e: Exception) {
             null
         }
@@ -136,6 +142,10 @@ private class ExternalPlaylistManagerImpl(
                 m3u.write(playlist, it, workingDirectory, config)
                 true
             }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: OperationCanceledException) {
+            throw e
         } catch (e: Exception) {
             false
         }

@@ -21,11 +21,14 @@ package org.oxycblt.musikr.fs.path
 import android.content.ContentUris
 import android.content.Context
 import android.net.Uri
+import android.os.OperationCanceledException
 import android.provider.DocumentsContract
 import android.util.Log
 import java.io.File
+import kotlinx.coroutines.CancellationException
 import org.oxycblt.musikr.fs.Components
 import org.oxycblt.musikr.fs.Path
+import org.oxycblt.musikr.fs.StoragePathAliasPolicy
 import org.oxycblt.musikr.fs.Volume
 import org.oxycblt.musikr.fs.saf.contentResolverSafe
 import org.oxycblt.musikr.fs.saf.useQuery
@@ -77,21 +80,36 @@ private class DocumentPathFactoryImpl(
     private val mediaStorePathInterpreterFactory: MediaStorePathInterpreter.Factory,
 ) : DocumentPathFactory {
     override fun unpackDocumentUri(uri: Uri): Path? {
-        val id = DocumentsContract.getDocumentId(uri)
+        // GetContent can return an ordinary stream URI without a document ID.
+        val id =
+            try {
+                DocumentsContract.getDocumentId(uri)
+            } catch (_: IllegalArgumentException) {
+                return null
+            } ?: return null
         val numericId = id.toLongOrNull()
         return if (numericId != null) {
-            // The document URI is special and points to an entry only accessible via
-            // ContentResolver. In this case, we have to manually query MediaStore.
+            // Numeric IDs are provider-local. Never use an unrelated provider's ID for Downloads.
+            if (uri.authority != "com.android.providers.downloads.documents") return null
             for (prefix in POSSIBLE_CONTENT_URI_PREFIXES) {
                 val contentUri = ContentUris.withAppendedId(prefix, numericId)
 
                 val path =
-                    context.contentResolverSafe.useQuery(
-                        contentUri,
-                        mediaStorePathInterpreterFactory.projection,
-                    ) {
-                        it.moveToFirst()
-                        mediaStorePathInterpreterFactory.wrap(it).extract()
+                    try {
+                        context.contentResolverSafe.useQuery(
+                            contentUri,
+                            mediaStorePathInterpreterFactory.projection,
+                        ) { cursor ->
+                            if (!cursor.moveToFirst()) return@useQuery null
+                            mediaStorePathInterpreterFactory.wrap(cursor).extract()
+                        }
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: OperationCanceledException) {
+                        throw e
+                    } catch (_: RuntimeException) {
+                        // Path metadata is optional. Retain the original stream and its grant.
+                        null
                     }
 
                 if (path != null) {
@@ -106,15 +124,13 @@ private class DocumentPathFactoryImpl(
     }
 
     override fun unpackDocumentTreeUri(uri: Uri): Path? {
-        // Convert the document tree URI into it's relative path form, which can then be
-        // parsed into a Directory instance.
-        val docUri =
-            DocumentsContract.buildDocumentUriUsingTree(
-                uri,
-                DocumentsContract.getTreeDocumentId(uri),
-            )
-        val treeUri = DocumentsContract.getTreeDocumentId(docUri)
-        return fromDocumentId(treeUri)
+        val treeId =
+            try {
+                DocumentsContract.getTreeDocumentId(uri)
+            } catch (_: IllegalArgumentException) {
+                return null
+            } ?: return null
+        return fromDocumentId(treeId)
     }
 
     override fun unpackFileUri(uri: Uri): Path? {
@@ -135,9 +151,12 @@ private class DocumentPathFactoryImpl(
         // across
         // launches and can strand incremental generations even though the same files remain
         // present.
-        FileUriStoragePolicy.relativeToPrimarySharedStorage(pathString)?.let { relativePath ->
-            return Path(volumeManager.getInternalVolume(), Components.parseUnix(relativePath))
-        }
+        FileUriStoragePolicy.relativeToPrimarySharedStorage(
+                StoragePathAliasPolicy.normalize(pathString)
+            )
+            ?.let { relativePath ->
+                return Path(volumeManager.getInternalVolume(), Components.parseUnix(relativePath))
+            }
 
         val volumes = volumeManager.getVolumes()
 
