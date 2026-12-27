@@ -50,12 +50,9 @@ constructor(
     private val playbackManager: PlaybackStateManager,
     private val playbackSettings: PlaybackSettings,
 ) : BaseAudioProcessor(), PlaybackStateManager.Listener, PlaybackSettings.Listener {
-    private var volume = 1f
-        set(value) {
-            field = value
-            // Processed bytes are no longer valid, flush the stream
-            flush()
-        }
+    // The player thread owns the PCM buffers. A metadata or settings callback
+    // can change the next buffer's gain, but must never flush unread audio.
+    @Volatile private var volume = 1f
 
     fun attach() {
         playbackManager.addListener(this)
@@ -184,11 +181,12 @@ constructor(
         val limit = inputBuffer.limit()
         val buffer = replaceOutputBuffer(limit - pos)
 
-        if (volume == 1f) {
+        val gain = volume
+        if (gain == 1f) {
             // Nothing to adjust, just copy the audio data.
             // isActive is technically a much better way of doing a no-op like this, but since
             // the adjustment can change during playback I'm largely forced to do this.
-            buffer.put(inputBuffer.slice())
+            buffer.put(inputBuffer)
         } else {
             for (i in pos until limit step 2) {
                 // 16-bit PCM audio, deserialize a little-endian short.
@@ -198,7 +196,7 @@ constructor(
                 // 1 << 16 will end up becoming truncated during the conversion to a short,
                 // resulting in popping.
                 sample =
-                    (sample * volume)
+                    (sample * gain)
                         .toInt()
                         .coerceAtLeast(Short.MIN_VALUE.toInt())
                         .coerceAtMost(Short.MAX_VALUE.toInt())

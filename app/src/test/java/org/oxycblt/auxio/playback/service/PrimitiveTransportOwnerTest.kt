@@ -34,6 +34,8 @@ import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.ShuffleOrder
 import java.lang.reflect.Method
 import java.lang.reflect.Proxy
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import kotlin.coroutines.Continuation
@@ -465,6 +467,28 @@ class PrimitiveTransportOwnerTest {
         arbiter.begin(launch)
         assertTrue(holder.handleDeferred(requireNotNull(arbiter.finish().fallback)))
         assertEquals(listOf(false, true), fallbackDirections)
+    }
+
+    @Test
+    fun metadataUpdatesCannotFlushUnreadPcmAndGainIsAppliedPerBuffer() {
+        val processor =
+            ReflectionHelpers.getField<ReplayGainAudioProcessor>(holder, "replayGainProcessor")
+        val input = ByteBuffer.allocateDirect(10).order(ByteOrder.LITTLE_ENDIAN)
+        for (sample in listOf(41, 20000, -20000, 3, -3)) input.putShort(sample.toShort())
+        input.position(2)
+        ReflectionHelpers.setField(processor, "volume", 2f)
+        processor.queueInput(input)
+        assertEquals(10, input.position())
+        processor.onNewPlayback(null, emptyList(), -1, false)
+        fun output(): List<Int> {
+            val result = processor.output.order(ByteOrder.LITTLE_ENDIAN)
+            return List(result.remaining() / 2) { result.short.toInt() }
+        }
+        assertEquals(listOf(32767, -32768, 6, -6), output())
+        input.position(2)
+        processor.queueInput(input)
+        assertEquals(10, input.position())
+        assertEquals(listOf(20000, -20000, 3, -3), output())
     }
 
     private fun missingTrack() =
