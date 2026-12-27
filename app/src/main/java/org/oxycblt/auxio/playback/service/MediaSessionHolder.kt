@@ -241,6 +241,9 @@ private constructor(
         bitmapProvider.release()
         playbackManager.removeListener(this)
         imageSettings.unregisterListener(this)
+        rawAtProgression = null
+        publishedProgression = null
+        publishedRawItem = null
         setSessionActive(false, "release")
         mediaSession.release()
     }
@@ -309,10 +312,14 @@ private constructor(
     }
 
     override fun onProgressionChanged(progression: Progression) {
-        if (playbackManager.currentSong == null) {
-            playbackManager.rawPlaybackMetadata?.let(::updateRawMediaMetadata)
-        }
+        val raw =
+            if (playbackManager.currentSong == null) playbackManager.rawPlaybackMetadata else null
+        if (raw != null) updateRawMediaMetadata(raw)
         invalidateSessionState()
+        // A single decoder acknowledgement can deliver progression and then the very
+        // same raw snapshot. Only that second callback may reuse the published state.
+        rawAtProgression = raw
+        publishedProgression = if (raw != null) progression else null
         _notification.updatePlaying(playbackManager.progression.isPlaying)
         broadcastLegacyPlaybackChanged()
         // A new transport action cannot wait for artwork. The service skips unchanged content.
@@ -325,8 +332,14 @@ private constructor(
         } else if (playbackManager.currentSong == null) {
             updateMediaMetadata(null, null)
         }
-        updateQueue(playbackManager.queue)
-        invalidateSessionState()
+        val sameAcknowledgement =
+            metadata != null &&
+                metadata === rawAtProgression &&
+                playbackManager.progression === publishedProgression
+        rawAtProgression = null
+        publishedProgression = null
+        val changed = updateQueue(playbackManager.queue)
+        if (changed || !sameAcknowledgement) invalidateSessionState()
         foregroundListener.updateForeground(ForegroundListener.Change.MEDIA_SESSION)
     }
 
@@ -600,28 +613,35 @@ private constructor(
         }
     }
 
-    private var publishedQueueIds: Set<Long> = emptySet()
+    private var rawAtProgression: RawPlaybackMetadata? = null
+    private var publishedProgression: Progression? = null
+    private var publishedRawItem: RawPlaybackMetadata? = null
+    private var firstQueueId = 0L
+    private var lastQueueId = Long.MIN_VALUE
 
-    private fun updateQueue(queue: List<Song>) {
+    private fun updateQueue(queue: List<Song>): Boolean {
+        // During raw restore the session exposes one item at its absolute player
+        // index. Position, play intent and save time never enter its description.
+        val index = playbackManager.index.toLong()
+        val raw =
+            if (queue.isEmpty() && index >= 0L)
+                playbackManager.rawPlaybackMetadata?.takeIf { it.uriString.isNotBlank() }
+            else null
+        if (raw == null && queue.isEmpty() && lastQueueId == -1L) return false
+        val previous = publishedRawItem
+        if (
+            raw != null &&
+                previous != null &&
+                firstQueueId == index &&
+                raw.uriString == previous.uriString &&
+                raw.displayTitle == previous.displayTitle &&
+                raw.displayArtist == previous.displayArtist
+        )
+            return false
+
         PerfTimer.trace("MediaSessionHolder.updateQueue(${queue.size})") {
-            val richItems =
-                queue.mapIndexed { i, song ->
-                    val description =
-                        song.toMediaDescription(
-                            context,
-                            { putInt(MediaSessionInterface.KEY_QUEUE_POS, i) },
-                        )
-                    MediaSessionCompat.QueueItem(description, i.toLong())
-                }
-            // Raw restore precedes Song/library hydration. Publish the actual current item,
-            // not an empty queue paired with a non-existent active index. Queue IDs remain
-            // absolute player indices so existing skip-to-queue-item transport is unchanged.
-            val raw = playbackManager.rawPlaybackMetadata
-            val index = playbackManager.index.toLong()
-            val queueItems =
-                if (
-                    richItems.isEmpty() && raw != null && raw.uriString.isNotBlank() && index >= 0
-                ) {
+            val items =
+                if (raw != null) {
                     listOf(
                         MediaSessionCompat.QueueItem(
                             MediaDescriptionCompat.Builder()
@@ -633,14 +653,29 @@ private constructor(
                             index,
                         )
                     )
-                } else richItems
-            publishedQueueIds = queueItems.map { it.queueId }.toSet()
-            L.d("Uploading ${queueItems.size} songs to MediaSession queue")
-            mediaSession.setQueue(queueItems)
+                } else {
+                    queue.mapIndexed { i, song ->
+                        val description =
+                            song.toMediaDescription(
+                                context,
+                                { putInt(MediaSessionInterface.KEY_QUEUE_POS, i) },
+                            )
+                        MediaSessionCompat.QueueItem(description, i.toLong())
+                    }
+                }
+            L.d("Uploading ${items.size} songs to MediaSession queue")
+            mediaSession.setQueue(items)
+            // IDs are either the one raw index or the contiguous mapIndexed range.
+            firstQueueId = items.firstOrNull()?.queueId ?: 0L
+            lastQueueId = items.lastOrNull()?.queueId ?: -1L
+            publishedRawItem = raw
         }
+        return true
     }
 
     private fun invalidateSessionState() {
+        rawAtProgression = null
+        publishedProgression = null
         L.d("Updating media session playback state")
         if (!hasPlayableSessionState()) {
             mediaSession.setPlaybackState(
@@ -659,7 +694,7 @@ private constructor(
                     homePlayLabel,
                 )
                 .setActiveQueueItemId(
-                    playbackManager.index.toLong().takeIf { it in publishedQueueIds }
+                    playbackManager.index.toLong().takeIf { it in firstQueueId..lastQueueId }
                         ?: MediaSessionCompat.QueueItem.UNKNOWN_ID.toLong()
                 )
         val repeatAction =

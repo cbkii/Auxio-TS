@@ -324,6 +324,51 @@ class LauncherMediaSessionContractTest {
     }
 
     @Test
+    fun `raw position callbacks publish once per decoder acknowledgement without rebuilding the queue`() {
+        raw = rawTrack()
+        holder.onRawPlaybackMetadataChanged(raw)
+        val output = publication()
+        val beforeQueues = output.queueCount
+        val beforeStates = output.stateCount
+        repeat(10) { n ->
+            raw = rawTrack().copy(positionMs = 1200L + n, savedAtMs = 90L + n)
+            progression = Progression.from(true, true, 1200L + n)
+            holder.onProgressionChanged(progression)
+            holder.onRawPlaybackMetadataChanged(raw)
+        }
+        assertEquals(beforeQueues, output.queueCount)
+        assertEquals(beforeStates + 10, output.stateCount)
+        assertEquals(1209L, output.publishedState?.position)
+        assertRawQueue()
+
+        // A later timestamp on an equal-valued Progression is a real update.
+        progression = Progression.from(true, true, 1209L)
+        holder.onProgressionChanged(progression)
+        progression = Progression.from(true, true, 1209L)
+        holder.onRawPlaybackMetadataChanged(raw)
+        assertEquals(beforeStates + 12, output.stateCount)
+        raw = raw?.copy(title = "Retitled", artist = "New artist")
+        holder.onRawPlaybackMetadataChanged(raw)
+        assertEquals(beforeQueues + 1, output.queueCount)
+        assertEquals("Retitled", output.publishedQueue?.single()?.description?.title)
+        assertEquals("New artist", output.publishedQueue?.single()?.description?.subtitle)
+        index++
+        holder.onRawPlaybackMetadataChanged(raw)
+        assertEquals(beforeQueues + 2, output.queueCount)
+        assertRawQueue()
+
+        raw = null
+        holder.onRawPlaybackMetadataChanged(null)
+        holder.onQueueWindowChanged(null)
+        assertEquals(beforeQueues + 3, output.queueCount)
+        assertTrue(output.publishedQueue.isNullOrEmpty())
+        assertEquals(
+            MediaSession.QueueItem.UNKNOWN_ID.toLong(),
+            output.publishedState?.activeQueueItemId,
+        )
+    }
+
+    @Test
     fun `one primitive window change publishes one session state`() {
         raw = rawTrack()
         holder.onRawPlaybackMetadataChanged(raw)
@@ -442,6 +487,9 @@ class MetadataPublishingSession : ShadowMediaSession() {
     var publishedQueue: List<MediaSession.QueueItem>? = null
         private set
 
+    var queueCount = 0
+        private set
+
     var stateCount = 0
         private set
 
@@ -453,6 +501,7 @@ class MetadataPublishingSession : ShadowMediaSession() {
 
     @Implementation
     protected fun setQueue(queue: List<MediaSession.QueueItem>?) {
+        queueCount++
         publishedQueue = queue
     }
 
