@@ -79,6 +79,8 @@ class PrimitiveTransportOwnerTest {
     private var playing = true
     private var forwardFocusCommands = false
     private var prepares = 0
+    private var replaced = 0
+    private var engineRepeat = Player.REPEAT_MODE_OFF
     private var playbackState = Player.STATE_READY
     private var effectId = 7
     private var skipsOnFailure = 0
@@ -187,7 +189,11 @@ class PrimitiveTransportOwnerTest {
                         itemReads++
                         items[args!![0] as Int]
                     }
-                    "getRepeatMode" -> Player.REPEAT_MODE_OFF
+                    "getRepeatMode" -> engineRepeat
+                    "setRepeatMode" -> {
+                        engineRepeat = args!![0] as Int
+                        null
+                    }
                     "getPlaybackState" -> playbackState
                     "getAudioSessionId" -> effectId
                     "getCurrentTimeline" -> queueTimeline()
@@ -250,6 +256,7 @@ class PrimitiveTransportOwnerTest {
                         null
                     }
                     "replaceMediaItem" -> {
+                        replaced++
                         items[args!![0] as Int] = args[1] as MediaItem
                         null
                     }
@@ -302,7 +309,14 @@ class PrimitiveTransportOwnerTest {
                             COROUTINE_SUSPENDED
                         } else QueueWindow(args!![0] as QueueDescriptor, 0, rows)
                     }
-                    "readQueueWindow" -> QueueWindow(args!![0] as QueueDescriptor, 0, rows)
+                    "readQueueWindow" -> {
+                        val start = args!![1] as Int
+                        QueueWindow(
+                            args[0] as QueueDescriptor,
+                            start,
+                            rows.subList(start, args[2] as Int),
+                        )
+                    }
                     "readState" -> {
                         legacyStateReads.incrementAndGet()
                         savedState
@@ -751,6 +765,115 @@ class PrimitiveTransportOwnerTest {
         assertTrue(playing)
         assertEquals(0, prepares)
         assertEquals(0, rescans)
+    }
+
+    private fun loadPart(first: Int, end: Int, current: Int, total: Int = 100) {
+        rows = (0 until total).map(::item)
+        descriptor = descriptor.copy(totalCount = total, currentLogicalPosition = current)
+        installWindow(QueueWindow(descriptor, first, rows.subList(first, end)))
+    }
+
+    private fun endWindow() {
+        blockRead = true
+        playbackState = Player.STATE_ENDED
+        holder.onPlaybackStateChanged(playbackState)
+        awaitRead()
+    }
+
+    private fun finishRead(at: Int, first: Int) {
+        val requested = descriptor.copy(currentLogicalPosition = at)
+        waiting!!.resume(QueueWindow(requested, first, rows.subList(first, first + 51)))
+        drainUntil { ReflectionHelpers.getField<Any?>(holder, "primitiveNavigationJob") == null }
+        assertEquals(at, holder.primitiveQueueWindow!!.descriptor.currentLogicalPosition)
+        assertEquals(at - first, index)
+    }
+
+    @Test
+    fun trueQueueEndAbandonsFocusBeforeDelayedRewindAndDoesNotRestartPlayback() {
+        loadPart(25, 100, 99)
+        rememberPause = false
+        endWindow()
+        assertFalse(playing)
+        assertFalse(holder.isAudioFocusHeld)
+        finishRead(0, 0)
+        assertFalse(playing)
+        assertFalse(holder.isAudioFocusHeld)
+    }
+
+    @Test
+    fun trueQueueEndHonoursANewerPlayDuringTheDelayedRewind() {
+        loadPart(25, 100, 99)
+        endWindow()
+        holder.playing(true)
+        finishRead(0, 0)
+        assertTrue(playing)
+    }
+
+    @Test
+    fun endOfAnInteriorWindowContinuesWithTheNextLogicalItem() {
+        loadPart(8, 83, 82)
+        endWindow()
+        finishRead(83, 49)
+        assertTrue(playing)
+    }
+
+    @Test
+    fun repeatAllCannotWrapInsideAPartialWindowOrIgnoreANewerPause() {
+        loadPart(0, 75, 74)
+        holder.repeatMode(RepeatMode.ALL)
+        assertEquals(RepeatMode.ALL, holder.repeatMode)
+        assertEquals(Player.REPEAT_MODE_OFF, engineRepeat)
+        endWindow()
+        holder.playing(false)
+        finishRead(75, 49)
+        assertFalse(playing)
+        assertEquals(RepeatMode.ALL, holder.repeatMode)
+    }
+
+    @Test
+    fun repeatAllWrapsAtTheActualEndAndRemainsEnabledOnTheFullQueue() {
+        loadPart(25, 100, 99)
+        holder.repeatMode(RepeatMode.ALL)
+        endWindow()
+        finishRead(0, 0)
+        assertTrue(playing)
+        assertEquals(RepeatMode.ALL, holder.repeatMode)
+        loadPart(0, 3, 2, 3)
+        holder.repeatMode(RepeatMode.ALL)
+        assertEquals(Player.REPEAT_MODE_ALL, engineRepeat)
+        holder.repeatMode(RepeatMode.TRACK)
+        assertEquals(Player.REPEAT_MODE_ONE, engineRepeat)
+    }
+
+    @Test
+    fun prefetchSlidesAFullWindowWithoutReplacingTheDecoderOrUnchangedNeighbours() {
+        loadPart(0, 75, 69)
+        val decoder = items[index]
+        val previous = items[index - 1]
+        callbackOnTopologyMutation = true
+        holder.onMediaItemTransition(decoder, Player.MEDIA_ITEM_TRANSITION_REASON_AUTO)
+        drainUntil { holder.primitiveQueueWindow!!.endLogicalPositionExclusive == 100 }
+        assertEquals(25, holder.primitiveQueueWindow!!.startLogicalPosition)
+        assertEquals(44, index)
+        assertEquals(75, items.size)
+        assertSame(decoder, items[index])
+        assertSame(previous, items[index - 1])
+        assertEquals(69, holder.primitiveQueueWindow!!.descriptor.currentLogicalPosition)
+        assertEquals(0, prepares)
+        assertEquals(0, replaced)
+        assertEquals(2300L, position)
+        assertTrue(playing)
+    }
+
+    @Test
+    fun expandingAShortWindowOnlyAddsMissingNeighbours() {
+        loadPart(0, 51, 45, 60)
+        val decoder = items[index]
+        holder.onMediaItemTransition(decoder, Player.MEDIA_ITEM_TRANSITION_REASON_AUTO)
+        drainUntil { items.size == 60 }
+        assertSame(decoder, items[index])
+        assertEquals(0, replaced)
+        assertEquals(0, prepares)
     }
 
     @Test
