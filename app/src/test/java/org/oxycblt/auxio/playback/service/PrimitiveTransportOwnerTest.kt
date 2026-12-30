@@ -29,6 +29,7 @@ import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.Timeline
+import androidx.media3.common.audio.AudioProcessor
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.ShuffleOrder
@@ -524,6 +525,24 @@ class PrimitiveTransportOwnerTest {
         arbiter.begin(launch)
         assertTrue(holder.handleDeferred(requireNotNull(arbiter.finish().fallback)))
         assertEquals(listOf(false, true), fallbackDirections)
+    }
+
+    @Test
+    fun emptyDrainBeforeFirstPcmAndAfterResetPreservesPlayback() {
+        val processor =
+            ReflectionHelpers.getField<ReplayGainAudioProcessor>(holder, "replayGainProcessor")
+        repeat(2) {
+            processor.reset()
+            processor.queueInput(AudioProcessor.EMPTY_BUFFER)
+            assertFalse(processor.output.hasRemaining())
+            val input = ByteBuffer.allocateDirect(4).order(ByteOrder.LITTLE_ENDIAN)
+            input.putInt(0x12345678)
+            input.flip()
+            processor.queueInput(input)
+            processor.queueInput(AudioProcessor.EMPTY_BUFFER)
+            assertFalse(input.hasRemaining())
+            assertEquals(0x12345678, processor.output.order(ByteOrder.LITTLE_ENDIAN).int)
+        }
     }
 
     @Test
