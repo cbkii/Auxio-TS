@@ -177,6 +177,10 @@ constructor(
     }
 
     override fun queueInput(inputBuffer: ByteBuffer) {
+        // Media3 can drain with EMPTY_BUFFER, also our initial output buffer. Even an empty
+        // ByteBuffer cannot be copied into itself. Leave any unread output intact.
+        if (!inputBuffer.hasRemaining()) return
+
         val pos = inputBuffer.position()
         val limit = inputBuffer.limit()
         val buffer = replaceOutputBuffer(limit - pos)
