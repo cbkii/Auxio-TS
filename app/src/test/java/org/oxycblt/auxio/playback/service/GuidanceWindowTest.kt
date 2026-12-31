@@ -1,0 +1,70 @@
+/*
+ * Copyright (c) 2026 Auxio Project
+ * GuidanceWindowTest.kt is part of Auxio.
+ *
+ * This program is free software: you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation, either version 3 of the License, or
+ * (at your option) any later version.
+ *
+ * This program is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ * GNU General Public License for more details.
+ *
+ * You should have received a copy of the GNU General Public License
+ * along with this program.  If not, see <https://www.gnu.org/licenses/>.
+ */
+
+package org.oxycblt.auxio.playback.service
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class GuidanceWindowTest {
+    private val window = GuidanceWindow()
+
+    private fun signal(t: Long, slot: Int = 0, active: Boolean = true) =
+        window.signal(slot, t * 1000000, active, t * 1000000)
+
+    private fun gain(t: Long) = window.gain(t, 0.12f)
+
+    @Test
+    fun duckAndGuidanceNeverMultiplyOrRestoreBeforeLastEnd() {
+        window.focus(0.2f, 50)
+        assertTrue(signal(100))
+        assertTrue(signal(200, 1))
+        window.focus(1f, 250)
+        assertTrue(signal(300, 0, false))
+        assertEquals(0.12f, gain(400), 0f)
+        assertTrue(signal(500, 1, false))
+        assertEquals(1f, gain(500), 0f)
+    }
+
+    @Test
+    fun staleFutureInvalidAndDuplicateSignalsCannotExtendOrEndPlayback() {
+        assertTrue(signal(1000))
+        assertFalse(signal(900, 0, false))
+        assertFalse(signal(1000, 0, false))
+        assertFalse(signal(1200, 2))
+        assertFalse(window.signal(0, 3000000000L, false, 2000000000L))
+        assertFalse(window.signal(0, 1200000000L, true, 3900000000L))
+        assertEquals(0.12f, gain(2000), 0f)
+        assertEquals(1f, gain(3400), 0f)
+    }
+
+    @Test
+    fun missingGainAndSenderDeathAreBoundedAndNewPlayerDoesNotInheritState() {
+        assertTrue(signal(500))
+        window.focus(0.2f, 510)
+        assertTrue(signal(1800))
+        assertEquals(0.12f, gain(4100), 0f)
+        assertEquals(1f, gain(4200), 0f)
+        window.focus(0.2f, 5000)
+        assertEquals(0.2f, gain(5010), 0f)
+        assertEquals(1f, gain(25000), 0f)
+        assertEquals(1f, GuidanceWindow().gain(1, 0.12f), 0f)
+    }
+}

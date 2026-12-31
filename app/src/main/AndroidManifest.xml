@@ -32,6 +32,7 @@
         tools:node="remove" />
 
     <queries>
+        <package android:name="app.organicmaps.incar" />
         <package android:name="com.dofun.variety" />
         <package android:name="com.tw.music" />
         <package android:name="com.tw.media" />

@@ -141,6 +141,7 @@ class ExoPlaybackStateHolder(
     private var advancingAudioSinceError = false
     private val audioManager = context.getSystemService(AudioManager::class.java)
     private val mainHandler = Handler(Looper.getMainLooper())
+    private val ducker = GuidanceDucker(context, player, mainHandler)
     private var audioFocusState = AudioFocusPolicy.State()
     // Keep the request registered through transient loss to receive gain and accept
     // explicit Pause. Registration alone cannot authorise a new playback commit.
@@ -247,7 +248,9 @@ class ExoPlaybackStateHolder(
                     .build()
             )
             .setOnAudioFocusChangeListener(focusChangeListener, mainHandler)
-            .setWillPauseWhenDucked(false)
+            // Android Q otherwise applies VolumeShaper itself and may suppress CAN_DUCK.
+            // Request the callback and apply a single player ramp.
+            .setWillPauseWhenDucked(true)
             .build()
 
     var sessionOngoing = false
@@ -280,6 +283,7 @@ class ExoPlaybackStateHolder(
         player.addListener(this)
         player.addAnalyticsListener(this)
         replayGainProcessor.attach()
+        ducker.attach()
         playbackSettings.registerListener(this)
         imageSettings.registerListener(this)
     }
@@ -293,6 +297,7 @@ class ExoPlaybackStateHolder(
         musicRepository.removeUpdateListener(this)
         player.removeAnalyticsListener(this)
         player.removeListener(this)
+        ducker.release()
         replayGainProcessor.release()
         imageSettings.unregisterListener(this)
         playbackSettings.unregisterListener(this)
@@ -2588,13 +2593,14 @@ class ExoPlaybackStateHolder(
         if (hasAudioFocus) return !focusInterrupted
         val result = AudioManagerCompat.requestAudioFocus(audioManager, focusRequest)
         hasAudioFocus = result == AudioManager.AUDIOFOCUS_REQUEST_GRANTED
+        if (hasAudioFocus) ducker.acquired()
         return hasAudioFocus
     }
 
     private fun resetFocusPlayback() {
         if (audioFocusState.wasPlayingBeforeTransientLoss)
             audioFocusState = AudioFocusPolicy.State()
-        if (!released && player.volume != 1f) player.volume = 1f
+        if (!released) ducker.reset()
     }
 
     private fun abandonAudioFocus() {
@@ -2652,7 +2658,8 @@ class ExoPlaybackStateHolder(
                 pauseFromAudioFocus = false
             }
         }
-        player.volume = decision.volume
+        android.util.Log.i("TS18Duck", "focus=$focusChange")
+        if (decision.pause) ducker.reset() else ducker.focus(decision.volume)
         if (
             AudioFocusPolicy.shouldResumePlayback(
                 decision = decision,

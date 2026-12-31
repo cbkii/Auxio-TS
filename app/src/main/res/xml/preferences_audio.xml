@@ -17,6 +17,9 @@
     <PreferenceCategory android:title="@string/set_playback_controls">
         <org.oxycblt.auxio.settings.ui.IntListPreference app:defaultValue="@integer/action_mode_next" app:entries="@array/entries_bar_action" app:entryValues="@array/values_bar_action" app:key="@string/set_key_bar_action" app:title="@string/set_bar_action" />
     </PreferenceCategory>
+    <PreferenceCategory android:title="@string/set_navigation_audio">
+        <SeekBarPreference app:key="auxio_guidance_percent" app:title="@string/set_guidance_percent" app:summary="@string/set_guidance_percent_desc" app:defaultValue="12" app:min="5" android:max="40" app:showSeekBarValue="true" />
+    </PreferenceCategory>
     <PreferenceCategory android:title="@string/set_replay_gain">
         <org.oxycblt.auxio.settings.ui.IntListPreference app:defaultValue="@integer/replay_gain_dynamic" app:entries="@array/entries_replay_gain" app:entryValues="@array/values_replay_gain" app:key="@string/set_key_replay_gain" app:title="@string/set_replay_gain_mode" />
         <org.oxycblt.auxio.settings.ui.WrappedDialogPreference app:key="@string/set_key_pre_amp" app:summary="@string/set_pre_amp_desc" app:title="@string/set_pre_amp" />

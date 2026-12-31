@@ -77,6 +77,7 @@ class PrimitiveTransportOwnerTest {
     private var index = 0
     private var offMainPlayerReads = 0
     private var position = 2300L
+    private var gain = 0.8f
     private var playing = true
     private var forwardFocusCommands = false
     private var prepares = 0
@@ -151,6 +152,11 @@ class PrimitiveTransportOwnerTest {
             proxy<ExoPlayer> { method, args ->
                 if (Looper.myLooper() != Looper.getMainLooper()) offMainPlayerReads += 1
                 when (method.name) {
+                    "getVolume" -> gain
+                    "setVolume" -> {
+                        gain = args!![0] as Float
+                        null
+                    }
                     "getPlayWhenReady",
                     "isPlaying" -> playing
                     "setPlayWhenReady" -> {
@@ -411,6 +417,36 @@ class PrimitiveTransportOwnerTest {
         holder.handleDeferred(boot)
         assertFalse(playing)
         assertNull(ReflectionHelpers.getField<Any?>(holder, "currentRestoreJob"))
+    }
+
+    @Test
+    fun duckRampsOnceAndRestoresOnlyItsOwnLevel() {
+        val main = shadowOf(Looper.getMainLooper())
+        focus(AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK)
+        main.idleFor(160, TimeUnit.MILLISECONDS)
+        assertEquals(0.16f, gain, 0.001f)
+        focus(AudioManager.AUDIOFOCUS_GAIN)
+        main.idleFor(150, TimeUnit.MILLISECONDS)
+        assertEquals(0.16f, gain, 0.001f)
+        focus(AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK)
+        main.idleFor(200, TimeUnit.MILLISECONDS)
+        assertEquals(0.16f, gain, 0.001f)
+        focus(AudioManager.AUDIOFOCUS_GAIN)
+        main.idleFor(900, TimeUnit.MILLISECONDS)
+        assertEquals(0.8f, gain, 0.001f)
+        assertTrue(playing)
+    }
+
+    @Test
+    fun pauseCancelsPendingGainWithoutResumingPlayback() {
+        val main = shadowOf(Looper.getMainLooper())
+        focus(AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK)
+        main.idleFor(60, TimeUnit.MILLISECONDS)
+        holder.playing(false)
+        focus(AudioManager.AUDIOFOCUS_GAIN)
+        main.idleFor(1000, TimeUnit.MILLISECONDS)
+        assertFalse(playing)
+        assertEquals(0.8f, gain, 0.001f)
     }
 
     @Test
