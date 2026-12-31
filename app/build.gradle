@@ -18,12 +18,12 @@ android {
 
     defaultConfig {
         applicationId "com.tw.media"
-        versionName "26.12.1"
+        versionName "26.12.2"
         // Monotonic TS18 code: major * 1,000,000 + minor * 10,000 + patch * 100 + revision.
         // Keep this above every recorded stock com.tw.music build (currently 118) so an
         // exact-package test never fails for an avoidable version downgrade. Signing and
         // privileged package identity remain separate, mandatory installation gates.
-        versionCode 26120100
+        versionCode 26120200
         // The trusted builder and publisher independently resolve Latest.
         if (System.getenv("AUXIO_TS_TESTING_APK") == "1") {
             setVersionName("0.0.0-TS18-TESTING")
