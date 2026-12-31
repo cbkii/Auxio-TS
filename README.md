@@ -1,60 +1,197 @@
-# Auxio-TS
+<div align="center">
 
-Auxio-TS is one maintained local-music application for Android 10 TS18 and related Topway/DoFun in-car devices. It installs as `com.tw.media` and keeps the source namespace `org.oxycblt.auxio`.
+# 🎵 Auxio-TS
 
-The app exposes the stock-compatible `com.tw.music.MusicActivity` entry component needed by supported launchers while preserving the genuine platform-signed stock `com.tw.music` package. Auxio-TS is not a stock-package replacement and does not require platform identity, a shared UID or signature spoofing.
+### Local music playback for Android car head units
 
-## First stable release · [Auxio-TS 26.12.2](https://github.com/cbkii/Auxio-TS/releases/latest)
+A free, open-source music player designed for driving, based on the [Auxio](https://github.com/OxygenCobalt/Auxio) project.
 
-Install the signed app APK on an Android 10 arm64 head unit. Choose your Music folder and allow access. For spoken directions over music, pair with [Organic Maps In-Car 2.3.1](https://github.com/cbkii/organicmaps/releases/latest). In **Playback & audio → Navigation**, choose how much music to keep during guidance. The default is 12%. Speech completion restores the previous level without sending Play.
+[![Latest Release](https://img.shields.io/github/v/release/cbkii/Auxio-TS?label=Latest%20Release&color=blue)](https://github.com/cbkii/Auxio-TS/releases/latest)
+[![Downloads](https://img.shields.io/github/downloads/cbkii/Auxio-TS/total?color=brightgreen)](https://github.com/cbkii/Auxio-TS/releases)
+![Android](https://img.shields.io/badge/Android-10+-3DDC84?logo=android&logoColor=white)
+![Architecture](https://img.shields.io/badge/Architecture-ARM64-blue)
+[![Licence](https://img.shields.io/badge/Licence-GPLv3-orange)](LICENSE)
 
-If an older TESTING build has code `2100000000`, back up your data first. Moving to the current stable version requires a one-time, data-preserving downgrade with an installer that supports it. Stop if it offers to remove the app or clear its data.
+### [⬇️ Download latest APK](https://github.com/cbkii/Auxio-TS/releases/latest)
 
-## Supported artefacts
+[🎛️ Settings guide](docs/SETTINGS_GUIDE.md) · [📦 All releases](https://github.com/cbkii/Auxio-TS/releases) · [🐛 Report an issue](https://github.com/cbkii/Auxio-TS/issues)
 
-| Artefact | Status | Purpose |
-| --- | --- | --- |
-| Auxio-TS APK (`com.tw.media`) | Maintained product | Normal installation and release artefact. |
-| LSPosed bridge (`org.oxycblt.auxio.ts18bridge`) | Optional Track C add-on | Narrow legacy relay for genuine stock `com.tw.music`; never installed or enabled by default. |
-| Debug APKs | Diagnostic workflow artefacts | Development and diagnosis; not normal release assets. |
+</div>
 
-The former generic `standard` app and exact-package Auxio `com.tw.music` app are retired. They are not build, test or release targets.
+---
 
-## Install
+## 🚗 About
 
-1. Download the signed Auxio-TS app APK from [Releases](https://github.com/cbkii/Auxio-TS/releases).
-2. Install and open Auxio-TS, then grant the requested storage and notification permissions.
-3. Select a music source. On supported rooted TS18 systems, the optional root-storage fast path can help with otherwise unreadable USB mounts.
-4. Configure the optional LSPosed bridge only when the [bridge guide](docs/ts18/launcher-integration/LSPOSED_API100_BRIDGE.md) and device evidence show that the legacy stock relay is required.
+Auxio-TS brings the simplicity of Auxio to Android car head units.
+
+Enjoy your own music collection with large touchscreen controls, flexible startup options, offline playback and integration with compatible vehicle dashboards.
+
+Developed primarily for **Topway TS18 Android head units**, with support for standard Android media controls.
+
+## ✨ Features
+
+### 🚘 Designed for driving
+
+- Landscape interface with large touch controls.
+- Left-hand and right-hand drive layouts.
+- Quick access to playback, queue, library and settings.
+- Movable floating controls over navigation and other apps.
+- Customisable colours, album artwork and audio visualiser.
+
+### 📁 Music library
+
+- Play music from internal storage, SD cards and USB drives.
+- Browse by artist, album, genre, folder or playlist.
+- Automatically detect compatible USB storage.
+- Include or exclude individual music folders.
+- Support multiple genres per song.
+- Generate playlists by decade and recently added music.
+
+### 🎧 Playback
+
+- Restore your previous queue and playback position.
+- Shuffle your queue or songs with matching genres.
+- Adjust volume automatically using ReplayGain metadata.
+- Control playback through compatible launchers and media buttons.
+- Keep music playing while using other apps.
+
+### ⚡ Startup and performance
+
+- Resume playback while the music library loads.
+- Open directly to the Now Playing screen.
+- Automatically prepare or play music when the device starts.
+- Start with floating controls only.
+- Adjust scanning, caching and background activity.
+
+### 🔊 Navigation audio
+
+When paired with [Organic Maps In-Car](https://github.com/cbkii/organicmaps), Auxio-TS automatically lowers music during spoken directions and restores it afterwards.
+
+Choose how much music remains audible during navigation.
+
+| Setting | Value |
+|---|---|
+| Default music volume during guidance | 12% |
+| Adjustable range | 5–40% |
+| Settings location | Playback & audio → Navigation |
+
+Lower values make spoken directions easier to hear.
+
+---
+
+## 📥 Installation
+
+| Requirement | Details |
+|---|---|
+| Operating system | Android 10+ |
+| Architecture | ARM64 |
+| Primary device | Topway TS18 |
+| Package name | `com.tw.media` |
+| Root access | Optional |
+| Internet connection | Not required for local playback |
+
+1. Download the [latest APK](https://github.com/cbkii/Auxio-TS/releases/latest).
+2. Install the APK and open Auxio-TS.
+3. Grant the requested music and storage permissions.
+4. Select your music folder.
+5. Allow the initial library scan to finish.
+
+You are ready to play music.
+
+> [!IMPORTANT]
+> The original Topway music app can remain installed. Auxio-TS uses a separate package and does not require changes to the original app.
+
+### 📂 Choosing a music source
+
+| Source | Recommended use |
+|---|---|
+| **Direct** | Select a known music folder on internal or removable storage. |
+| **File picker** | Select a folder using Android's built-in file browser. |
+| **System** | Use the music library already indexed by Android. |
+
+If your head unit has a missing or incomplete file picker, try **Direct** mode.
+
+Optional root-assisted storage access is available for compatible rooted devices.
+
+### ⚙️ Recommended setup
+
+| Setting | Recommended starting value |
+|---|---|
+| Head unit landscape mode | On |
+| Startup scanning | Manual / cache-first |
+| Automatic reloading | Off |
+| Launch to Now Playing | On |
+| When the head unit starts | Prepare music in background |
+| Launcher integration | Generic DoFun media |
+| Floating controls | Optional |
+| Visualiser | Optional |
+
+See the [complete settings guide](docs/SETTINGS_GUIDE.md) for more options.
+
+---
+
+## 🔗 Companion apps
+
+Auxio-TS works independently or alongside these projects.
+
+| App | Integration |
+|---|---|
+| [🚘 TS18 Launcher](https://github.com/cbkii/ts-theme) | Dashboard playback controls, track information and album artwork. |
+| [🗺️ Organic Maps In-Car](https://github.com/cbkii/organicmaps) | Automatic music volume adjustment during navigation. |
+
+## ℹ️ Compatibility
+
+Standard music playback does not require root, Magisk or LSPosed.
+
+Some advanced features depend on the device, Android version and manufacturer firmware.
+
+- Topway and DoFun launcher widgets may behave differently between devices.
+- Removable storage availability may vary during startup.
+- Floating controls require permission to display over other apps.
+- Fast Resume requires accessible music files and a saved playback session.
+
+An optional LSPosed bridge is available for specific legacy Topway integrations. Most users do not need it.
 
 > [!WARNING]
-> Do not replace, mutate or disable the genuine platform-signed `com.tw.music` package to install Auxio-TS. Root access does not provide its signer or UID 1000 identity.
+> **Upgrading from an older TESTING build?**
+>
+> Back up your playlists, favourites and settings first. Older builds with version code `2100000000` require a one-time downgrade that preserves app data. Cancel the installation if it requests data removal.
 
-## What the app provides
+---
 
-- local library scanning and playback;
-- a landscape-focused in-car UI and optional floating controls;
-- Android MediaSession, MediaBrowser, media-button, notification and audio-focus integration;
-- bounded Topway and DoFun Track-A compatibility inside the app;
-- Direct, Storage Access Framework and Android system-library source modes;
-- cached library, queue and startup restoration;
-- Android 10/API 29 compatibility.
+## 🐛 Support and feedback
 
-Auxio-TS owns one playback service, queue, MediaSession, notification and audio-focus path. Vendor launchers, MCU/CAN, DSP/radio, root and LSPosed remain separate authorities.
+Found a problem? [Open an issue](https://github.com/cbkii/Auxio-TS/issues/new).
 
-## Documentation
+Please include:
 
-- [Product scope and support matrix](docs/PRODUCT_SCOPE.md)
-- [Architecture and runtime ownership](docs/ARCHITECTURE.md)
-- [Development and validation](docs/DEVELOPMENT.md)
-- [Release policy](docs/RELEASE_WORKFLOW.md)
-- [Settings guide](docs/SETTINGS_GUIDE.md)
-- [TS18 installation constraints](docs/TS18_INSTALLATION_CONSTRAINTS.md)
-- [Physical TS18 validation runbook](docs/TS18_RUNTIME_VALIDATION.md)
-- [Documentation index](docs/README.md)
+- Device model and Android version.
+- Auxio-TS version.
+- Music storage location and source mode.
+- Steps to reproduce the problem.
+- Relevant screenshots or diagnostic reports.
 
-Exact widget, USB, ACC, launcher, MCU/CAN, DSP and radio behaviour varies by firmware and requires physical-device validation. Report problems with the Auxio-TS version, package, device build, source mode and reproduction steps; do not attach credentials or private media.
+## 🛠️ Developer documentation
 
-## Licence and origins
+- [Project scope](docs/PRODUCT_SCOPE.md)
+- [Architecture](docs/ARCHITECTURE.md)
+- [Development and testing](docs/DEVELOPMENT.md)
+- [TS18 installation and compatibility](docs/TS18_INSTALLATION_CONSTRAINTS.md)
+- [Physical device testing](docs/TS18_RUNTIME_VALIDATION.md)
+- [Release workflow](docs/RELEASE_WORKFLOW.md)
 
-Auxio-TS is based on [Auxio](https://github.com/OxygenCobalt/Auxio), created by Alexander Capehart (OxygenCobalt), and is licensed under GPL-3.0-or-later. See [LICENSE](LICENSE) and [NOTICE](NOTICE).
+---
+
+## ❤️ Credits and licence
+
+Auxio-TS is an independent adaptation of **[Auxio](https://github.com/OxygenCobalt/Auxio)**, created by Alexander Capehart (OxygenCobalt) and maintained with contributions from the open-source community.
+
+The original project provides the foundation for music playback, library management and much of the application interface.
+
+Please visit and support the original project.
+
+**[🎵 Original Auxio project](https://github.com/OxygenCobalt/Auxio)**
+
+Licensed under the [GNU General Public License v3.0 or later](LICENSE).
+
+[Copyright notices](NOTICE)
