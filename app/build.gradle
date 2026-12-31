@@ -24,13 +24,14 @@ android {
         // exact-package test never fails for an avoidable version downgrade. Signing and
         // privileged package identity remain separate, mandatory installation gates.
         versionCode 26120100
-        // Explicit, isolated rolling TESTING lane. Manual Release and production
-        // versions use the literals above unchanged. Android rejects replacing a
-        // higher versionCode with a lower one; this lane deliberately occupies
-        // Android's highest supported versionCode for same-signer updates.
+        // The trusted builder and publisher independently resolve Latest.
         if (System.getenv("AUXIO_TS_TESTING_APK") == "1") {
             setVersionName("0.0.0-TS18-TESTING")
-            setVersionCode(2100000000)
+            def stableCode = System.getenv("TS18_TESTING_VERSION_CODE")
+            if (!(stableCode ==~ /[1-9][0-9]{0,9}/) || stableCode.toLong() >= 2100000000L) {
+                throw new GradleException("Expected a stable TESTING version code")
+            }
+            setVersionCode(stableCode.toInteger())
         }
         // Cross-repository API29 qualification builds a pinned peer, not the runner's PR merge SHA.
         def pinnedSource = System.getenv("AUXIO_TS_SOURCE_SHA")

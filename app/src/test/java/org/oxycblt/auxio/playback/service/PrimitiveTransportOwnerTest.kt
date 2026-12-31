@@ -77,6 +77,7 @@ class PrimitiveTransportOwnerTest {
     private var index = 0
     private var offMainPlayerReads = 0
     private var position = 2300L
+    private var gain = 0.8f
     private var playing = true
     private var forwardFocusCommands = false
     private var prepares = 0
@@ -151,6 +152,11 @@ class PrimitiveTransportOwnerTest {
             proxy<ExoPlayer> { method, args ->
                 if (Looper.myLooper() != Looper.getMainLooper()) offMainPlayerReads += 1
                 when (method.name) {
+                    "getVolume" -> gain
+                    "setVolume" -> {
+                        gain = args!![0] as Float
+                        null
+                    }
                     "getPlayWhenReady",
                     "isPlaying" -> playing
                     "setPlayWhenReady" -> {
@@ -411,6 +417,60 @@ class PrimitiveTransportOwnerTest {
         holder.handleDeferred(boot)
         assertFalse(playing)
         assertNull(ReflectionHelpers.getField<Any?>(holder, "currentRestoreJob"))
+    }
+
+    @Test
+    fun duckRampsOnceAndRestoresOnlyItsOwnLevel() {
+        val main = shadowOf(Looper.getMainLooper())
+        focus(AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK)
+        main.idleFor(40, TimeUnit.MILLISECONDS)
+        assertTrue(gain > 0.16f && gain < 0.8f)
+        main.idleFor(120, TimeUnit.MILLISECONDS)
+        assertEquals(0.16f, gain, 0.001f)
+        focus(AudioManager.AUDIOFOCUS_GAIN)
+        main.idleFor(150, TimeUnit.MILLISECONDS)
+        assertEquals(0.16f, gain, 0.001f)
+        focus(AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK)
+        main.idleFor(200, TimeUnit.MILLISECONDS)
+        assertEquals(0.16f, gain, 0.001f)
+        focus(AudioManager.AUDIOFOCUS_GAIN)
+        main.idleFor(900, TimeUnit.MILLISECONDS)
+        assertEquals(0.8f, gain, 0.001f)
+        assertTrue(playing)
+    }
+
+    @Test
+    fun guidanceOverridesRatherThanMultipliesFocusAndDoesNotUndoNewGain() {
+        val main = shadowOf(Looper.getMainLooper())
+        val ducker = ReflectionHelpers.getField<GuidanceDucker>(holder, "ducker")
+        val window = ReflectionHelpers.getField<GuidanceWindow>(ducker, "window")
+        focus(AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK)
+        main.idleFor(10, TimeUnit.MILLISECONDS)
+        val stamp = android.os.SystemClock.elapsedRealtimeNanos()
+        assertTrue(window.signal(0, stamp, true, stamp))
+        ducker.run()
+        main.idleFor(160, TimeUnit.MILLISECONDS)
+        assertEquals(0.096f, gain, 0.001f)
+        focus(AudioManager.AUDIOFOCUS_GAIN)
+        main.idleFor(900, TimeUnit.MILLISECONDS)
+        assertEquals(0.096f, gain, 0.001f)
+        gain = 0.55f
+        main.idleFor(3000, TimeUnit.MILLISECONDS)
+        assertEquals(0.55f, gain, 0f)
+        assertTrue(playing)
+    }
+
+    @Test
+    fun pauseCancelsPendingGainWithoutResumingPlayback() {
+        val main = shadowOf(Looper.getMainLooper())
+        focus(AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK)
+        main.idleFor(60, TimeUnit.MILLISECONDS)
+        assertTrue(gain < 0.8f)
+        holder.playing(false)
+        focus(AudioManager.AUDIOFOCUS_GAIN)
+        main.idleFor(1000, TimeUnit.MILLISECONDS)
+        assertFalse(playing)
+        assertEquals(0.8f, gain, 0.001f)
     }
 
     @Test

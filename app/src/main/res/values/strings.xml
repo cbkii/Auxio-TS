@@ -799,4 +799,7 @@ Last attempt: %5$s
 Last outcome: %6$s</string>
     <string name="set_source_checkpoint_none">none</string>
     <string name="car_overlay_launcher_enable_prompt">Enable floating controls and restore the music session? You can disable the controls again in settings.</string>
+    <string name="set_navigation_audio">Navigation</string>
+    <string name="set_guidance_percent">Music during guidance (%)</string>
+    <string name="set_guidance_percent_desc">Percentage of normal music volume during Organic Maps directions. Lower values make speech easier to hear.</string>
 </resources>

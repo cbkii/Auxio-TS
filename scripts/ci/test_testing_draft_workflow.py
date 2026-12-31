@@ -1,3 +1,5 @@
+import subprocess
+import sys
 import re
 import unittest
 from pathlib import Path
@@ -12,6 +14,18 @@ NOTES = (ROOT / "scripts/ci/reconcile_testing_release.py").read_text()
 
 
 class TestingPublisherContracts(unittest.TestCase):
+    def test_latest_code_and_trusted_checkouts(self):
+        script = ROOT / "scripts/ci/testing_version.py"
+        cmd = [sys.executable, "-I", str(script)]
+        self.assertEqual(subprocess.check_output(cmd + ["v26.12.2"], text=True).strip(), "26120200")
+        for invalid in ("", "v1.0", "v26.12.2-rc1", "v26.12.2\nBAD=1", "v2100.0.0"):
+            self.assertNotEqual(subprocess.run(cmd + [invalid], capture_output=True).returncode, 0)
+        for workflow in (DRAFT, PUBLISH):
+            self.assertIn("releases/latest", workflow)
+        self.assertLess(DRAFT.index("orchestrator/scripts/ci/testing_version.py"), DRAFT.index("Checkout requested source"))
+        self.assertIn("publisher-tools/scripts/ci/testing_version.py", PUBLISH)
+        self.assertIn("versionCode='$TS18_TESTING_VERSION_CODE'", PUBLISH)
+
     def test_explicit_build_requests_and_trusted_source(self):
         self.assertIn("workflow_dispatch:", DRAFT)
         self.assertIn("pull_request_target:", DRAFT)
@@ -33,14 +47,14 @@ class TestingPublisherContracts(unittest.TestCase):
     def test_signing_and_install_identity(self):
         self.assertIn('System.getenv("AUXIO_TS_TESTING_APK") == "1"', GRADLE)
         self.assertIn('setVersionName("0.0.0-TS18-TESTING")', GRADLE)
-        self.assertIn("setVersionCode(2100000000)", GRADLE)
-        # Production versions advance independently of the fixed TESTING install identity.
+        self.assertIn("setVersionCode(stableCode.toInteger())", GRADLE)
+        # Manual Release retains its literal production versions.
         self.assertRegex(GRADLE, r'versionName "[0-9]+\.[0-9]+\.[0-9]+"')
         production_code = int(re.search(r"(?m)^        versionCode ([0-9]+)$", GRADLE).group(1))
         self.assertGreater(production_code, 0)
         self.assertLess(production_code, 2100000000)
         self.assertIn('testing_package com.tw.media', HELPER)
-        self.assertIn('testing_version_code 2100000000', HELPER)
+        self.assertIn('testing_version_code "$version_code"', HELPER)
         self.assertIn("testDebugUnitTest", HELPER)
         self.assertIn("apksigner", HELPER)
         self.assertIn('KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}', PUBLISH)
