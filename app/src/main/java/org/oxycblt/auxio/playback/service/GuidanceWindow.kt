@@ -25,13 +25,18 @@ internal class GuidanceWindow {
     private val latest = LongArray(2)
     private val until = LongArray(2)
     private var nativeUntil = 0L
+    private var lastStart = -1000L
+    private var nativeStart = -1000L
+    private var correlated = false
     private var nativeGain = 1f
 
     fun focus(gain: Float, now: Long) {
         nativeGain = gain
-        // Unpaired players still get a bounded fallback if the framework drops GAIN.
-        nativeUntil =
-            if (gain >= 1f) 0L else if (guidanceEnd() > now) guidanceEnd() else now + 20000
+        // Android does not identify a duck requester. Pair only near the onset, never
+        // just because a one-second heartbeat happened to arrive during another duck.
+        nativeStart = now
+        correlated = gain < 1f && guidanceEnd() > now && now - lastStart <= 500
+        nativeUntil = if (gain >= 1f) 0L else if (correlated) guidanceEnd() else now + 20000
     }
 
     fun signal(slot: Int, stamp: Long, active: Boolean, nowNanos: Long): Boolean {
@@ -43,13 +48,17 @@ internal class GuidanceWindow {
         )
             return false
         val now = nowNanos / 1000000
-        val paired = active || until[slot] > now
+        val issued = stamp / 1000000
+        if (active && until[slot] <= now) {
+            lastStart = issued
+            if (nativeUntil > now && kotlin.math.abs(issued - nativeStart) <= 500) correlated = true
+        }
         latest[slot] = stamp
         until[slot] = if (active) stamp / 1000000 + 2400 else 0L
         // A correlated focus event must not hold attenuation indefinitely after a crash.
         // Also shorten it on cancellation without GAIN. An unpaired end cannot clear
         // a newer independent duck from another source.
-        if (paired && nativeUntil > now) nativeUntil = guidanceEnd()
+        if (correlated && nativeUntil > now) nativeUntil = guidanceEnd()
         return true
     }
 
@@ -57,6 +66,7 @@ internal class GuidanceWindow {
 
     fun gain(now: Long, guidance: Float): Float =
         when {
+            guidanceEnd() > now && !correlated && nativeUntil > now -> minOf(guidance, nativeGain)
             guidanceEnd() > now -> guidance
             nativeUntil > now -> nativeGain
             else -> 1f

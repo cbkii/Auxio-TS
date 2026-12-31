@@ -81,4 +81,16 @@ class GuidanceWindowTest {
         signal(400, 1, false)
         assertEquals(0.2f, gain(410), 0f)
     }
+
+    @Test
+    fun unrelatedDuckSurvivesHeartbeatAndCancellation() {
+        signal(100)
+        window.focus(0.2f, 950)
+        signal(1100)
+        assertEquals(0.2f, window.gain(1150, 0.4f), 0f)
+        signal(1200, 0, false)
+        assertEquals(0.2f, gain(1300), 0f)
+        window.focus(1f, 1400)
+        assertEquals(1f, gain(1400), 0f)
+    }
 }

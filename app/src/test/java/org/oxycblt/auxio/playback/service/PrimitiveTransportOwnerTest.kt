@@ -423,7 +423,9 @@ class PrimitiveTransportOwnerTest {
     fun duckRampsOnceAndRestoresOnlyItsOwnLevel() {
         val main = shadowOf(Looper.getMainLooper())
         focus(AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK)
-        main.idleFor(160, TimeUnit.MILLISECONDS)
+        main.idleFor(40, TimeUnit.MILLISECONDS)
+        assertTrue(gain > 0.16f && gain < 0.8f)
+        main.idleFor(120, TimeUnit.MILLISECONDS)
         assertEquals(0.16f, gain, 0.001f)
         focus(AudioManager.AUDIOFOCUS_GAIN)
         main.idleFor(150, TimeUnit.MILLISECONDS)
@@ -463,6 +465,7 @@ class PrimitiveTransportOwnerTest {
         val main = shadowOf(Looper.getMainLooper())
         focus(AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK)
         main.idleFor(60, TimeUnit.MILLISECONDS)
+        assertTrue(gain < 0.8f)
         holder.playing(false)
         focus(AudioManager.AUDIOFOCUS_GAIN)
         main.idleFor(1000, TimeUnit.MILLISECONDS)

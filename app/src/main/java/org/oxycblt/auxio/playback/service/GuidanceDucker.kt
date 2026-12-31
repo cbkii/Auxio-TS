@@ -31,12 +31,17 @@ import android.util.Log
 import androidx.core.content.ContextCompat
 import androidx.media3.common.Player
 import androidx.preference.PreferenceManager
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /** Sole writer of the music player's focus gain. All callbacks run on the player's main looper. */
 internal class GuidanceDucker(
     private val context: Context,
     private val player: Player,
     private val handler: Handler,
+    private val scope: CoroutineScope,
 ) : BroadcastReceiver(), Runnable {
     private val window = GuidanceWindow()
     private var registered = false
@@ -90,34 +95,39 @@ internal class GuidanceDucker(
     override fun onReceive(context: Context, intent: Intent) {
         if (!registered || intent.action != ACTION || intent.`package` != context.packageName)
             return
-        try {
-            if (!trustedOwner()) return
-            val slot = intent.getIntExtra("channel", -1)
-            val state = intent.getIntExtra("active", -1)
+        val slot = intent.getIntExtra("channel", -1)
+        val state = intent.getIntExtra("active", -1)
+        val stamp = intent.getLongExtra("stamp", 0L)
+        if (state !in 0..1 || slot !in 0..1) return
+        // Scope is cancelled on release. Recheck the signature off the playback looper
+        // instead of retaining a trust result across a package replacement.
+        scope.launch {
+            val percent = withContext(Dispatchers.IO) { trustedPercent() } ?: return@launch
             if (
-                state !in 0..1 ||
-                    !window.signal(
-                        slot,
-                        intent.getLongExtra("stamp", 0L),
-                        state == 1,
-                        SystemClock.elapsedRealtimeNanos(),
-                    )
+                !registered ||
+                    !window.signal(slot, stamp, state == 1, SystemClock.elapsedRealtimeNanos())
             )
-                return
-            if (state == 1)
-                preference =
-                    PreferenceManager.getDefaultSharedPreferences(context)
-                        .getInt("auxio_guidance_percent", 12)
-                        .coerceIn(5, 40) / 100f
-        } catch (_: PackageManager.NameNotFoundException) {
-            return
-        } catch (_: RuntimeException) {
-            return
+                return@launch
+            preference = percent / 100f
+            if (enabled) run()
         }
-        if (enabled) run()
     }
 
+    private fun trustedPercent(): Int? =
+        try {
+            if (!trustedOwner()) null
+            else
+                PreferenceManager.getDefaultSharedPreferences(context)
+                    .getInt("auxio_guidance_percent", 12)
+                    .coerceIn(5, 40)
+        } catch (_: PackageManager.NameNotFoundException) {
+            null
+        } catch (_: RuntimeException) {
+            null
+        }
+
     fun acquired() {
+        if (enabled) return
         enabled = true
         run()
     }
@@ -169,9 +179,15 @@ internal class GuidanceDucker(
             duration = if (restoring) 440L else 80L
             Log.i(TAG, "target=" + (target * 1000).toInt())
         }
+        if (!advanceRamp(now, current)) return
+        if (level == 1f) original = null
+        else handler.postDelayed(this, (window.nextBoundary(now) - now).coerceAtLeast(1L))
+    }
+
+    private fun advanceRamp(now: Long, current: Float): Boolean {
         if (now < start) {
             handler.postDelayed(this, start - now)
-            return
+            return false
         }
         if (duration > 0L) {
             val f = ((now - start).toFloat() / duration).coerceIn(0f, 1f)
@@ -179,13 +195,12 @@ internal class GuidanceDucker(
             if (current != applied) player.volume = applied
             if (f < 1f) {
                 handler.postDelayed(this, 16L)
-                return
+                return false
             }
             duration = 0L
             Log.i(TAG, "player=" + (player.volume * 1000).toInt())
         }
-        if (level == 1f) original = null
-        else handler.postDelayed(this, (window.nextBoundary(now) - now).coerceAtLeast(1L))
+        return true
     }
 
     private companion object {

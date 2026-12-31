@@ -141,7 +141,7 @@ class ExoPlaybackStateHolder(
     private var advancingAudioSinceError = false
     private val audioManager = context.getSystemService(AudioManager::class.java)
     private val mainHandler = Handler(Looper.getMainLooper())
-    private val ducker = GuidanceDucker(context, player, mainHandler)
+    private val ducker = GuidanceDucker(context, player, mainHandler, mainScope)
     private var audioFocusState = AudioFocusPolicy.State()
     // Keep the request registered through transient loss to receive gain and accept
     // explicit Pause. Registration alone cannot authorise a new playback commit.
@@ -2590,7 +2590,10 @@ class ExoPlaybackStateHolder(
     }
 
     private fun requestAudioFocus(): Boolean {
-        if (hasAudioFocus) return !focusInterrupted
+        if (hasAudioFocus) {
+            if (!focusInterrupted) ducker.acquired()
+            return !focusInterrupted
+        }
         val result = AudioManagerCompat.requestAudioFocus(audioManager, focusRequest)
         hasAudioFocus = result == AudioManager.AUDIOFOCUS_REQUEST_GRANTED
         if (hasAudioFocus) ducker.acquired()
