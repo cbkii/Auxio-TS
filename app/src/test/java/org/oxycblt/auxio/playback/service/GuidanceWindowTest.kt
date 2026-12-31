@@ -78,7 +78,7 @@ class GuidanceWindowTest {
         signal(300, 0, false)
         assertEquals(1f, gain(301), 0f)
         window.focus(0.2f, 350)
-        signal(400, 1, false)
+        assertTrue(signal(400, 1, false))
         assertEquals(0.2f, gain(410), 0f)
     }
 
@@ -123,6 +123,16 @@ class GuidanceWindowTest {
         assertFalse(window.playback(20400, false))
         signal(20500, 0, false)
         assertEquals(1f, gain(20500), 0f)
+    }
+
+    @Test
+    fun speechAlreadyActiveAtRegistrationCanRecoverWithoutGain() {
+        window.focus(0.2f, 300)
+        assertTrue(window.playback(300, true))
+        assertFalse(window.playback(450, true))
+        assertTrue(window.playback(710, false))
+        assertEquals(0.2f, gain(2209), 0f)
+        assertEquals(1f, gain(2210), 0f)
     }
 
     @Test

@@ -29,7 +29,7 @@ class TestingReleaseNoteReconciliationTests(unittest.TestCase):
                     f'checksums_asset={names[4]}\n'
                     f'testing_package=com.tw.media\n'
                     f'testing_version_name=0.0.0-TS18-TESTING\n'
-                    f'testing_version_code=2100000000\n'
+                    f'testing_version_code={26120200 if index == 0 else 2100000000}\n'
                     f'testing_abi=arm64-v8a\n'
                     f'change_1=Cold-start improvement\n').encode()
             signer = b'signer'

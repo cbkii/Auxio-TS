@@ -48,13 +48,9 @@ The rolling publisher signs the installable Auxio TESTING APK with the
 **same configured repository release signer** as normal `com.tw.media`.
 A throwaway signer is used only to package the unprivileged intermediate
 handoff; it is never an install identity. TESTING uses the deliberately
-fixed versionName `0.0.0-TS18-TESTING` and versionCode `2100000000`.
-This maximum-version lane can upgrade an existing lower-version Auxio
-install **only when its signing certificate matches**, and TESTING builds
-can update one another. Returning to an ordinary, lower-version production
-APK requires an approved downgrade/rollback procedure; normal in-place
-installation will reject the lower versionCode. Preserve validated backups
-and on-device app data before moving between production and TESTING lanes.
+fixed versionName `0.0.0-TS18-TESTING`. New TESTING builds use the version code of the Latest stable release. A matching signer allows same-code replacement in either direction when data formats are compatible. A new stable release advances the code. Use the APK hash and source revision to identify each build.
+
+If an older TESTING build has code `2100000000`, back up your data first. Moving to the current stable version requires a one-time, data-preserving downgrade with an installer that supports it. Stop if it offers to remove the app or clear its data.
 
 The managed draft has title `000 Testing Only Version`. It retains the
 newest **two complete** groups. Each group contains a release-signed

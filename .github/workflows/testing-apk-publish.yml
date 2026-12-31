@@ -68,6 +68,16 @@ jobs:
           fetch-depth: 1
           persist-credentials: false
 
+      - name: Resolve TESTING code from the latest stable release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          tag="$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name)"
+          code="$(python3 -I publisher-tools/scripts/ci/testing_version.py "$tag")"
+          echo "TS18_TESTING_VERSION_CODE=$code" >> "$GITHUB_ENV"
+
       - name: Validate minimal hand-off envelope
         shell: bash
         env:
@@ -88,7 +98,7 @@ jobs:
           grep -Eq '^built_sha=[0-9a-f]{40}$' incoming/BUILD_INFO.txt
           grep -Fxq 'testing_package=com.tw.media' incoming/BUILD_INFO.txt
           grep -Fxq 'testing_version_name=0.0.0-TS18-TESTING' incoming/BUILD_INFO.txt
-          grep -Fxq 'testing_version_code=2100000000' incoming/BUILD_INFO.txt
+          test "$(sed -n 's/^testing_version_code=//p' incoming/BUILD_INFO.txt)" = "$TS18_TESTING_VERSION_CODE"
           recorded_run="$(sed -n 's/^build_run_id=//p' incoming/BUILD_INFO.txt | head -n 1)"
           [[ "$recorded_run" == "$SOURCE_RUN_ID" ]] || {
             echo "::error::BUILD_INFO build_run_id '$recorded_run' does not match source artifact run '$SOURCE_RUN_ID'."
@@ -174,7 +184,7 @@ jobs:
           aapt="${ANDROID_SDK_ROOT}/build-tools/36.0.0/aapt"
           badging="$("$aapt" dump badging "outgoing/$install_name" | head -n 1)"
           grep -Fq "package: name='com.tw.media'" <<< "$badging"
-          grep -Fq "versionCode='2100000000'" <<< "$badging"
+          grep -Fq "versionCode='$TS18_TESTING_VERSION_CODE'" <<< "$badging"
           grep -Fq "versionName='0.0.0-TS18-TESTING'" <<< "$badging"
           actual_abis="$(unzip -Z1 "outgoing/$install_name" | sed -n -E 's#^lib/([^/]+)/.*#\1#p' | sort -u | paste -sd, -)"
           [[ "$actual_abis" == arm64-v8a ]] || {

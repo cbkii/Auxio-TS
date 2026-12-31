@@ -165,9 +165,11 @@ internal class GuidanceDucker(
         val listener =
             object : AudioManager.AudioPlaybackCallback() {
                 var open = true
+                var reported = false
 
                 override fun onPlaybackConfigChanged(configs: List<AudioPlaybackConfiguration>) {
                     if (!open || !enabled) return
+                    reported = true
                     val speaking =
                         configs.any {
                             it.audioAttributes.usage ==
@@ -187,6 +189,17 @@ internal class GuidanceDucker(
                     audio.unregisterAudioPlaybackCallback(listener)
                 } catch (_: RuntimeException) {
                     Log.w(TAG, "playback callback already gone")
+                }
+            }
+            // Registration can follow the first syllable. Seed only if a live callback has
+            // not already arrived. A failed snapshot must leave the listener registered.
+            handler.post {
+                if (listener.open && !listener.reported) {
+                    try {
+                        listener.onPlaybackConfigChanged(audio.activePlaybackConfigurations)
+                    } catch (_: RuntimeException) {
+                        Log.w(TAG, "playback snapshot unavailable")
+                    }
                 }
             }
         } catch (_: RuntimeException) {
@@ -230,6 +243,13 @@ internal class GuidanceDucker(
                     applied = it
                 }
         val wanted = base * level
+        updateTarget(now, current, wanted)
+        if (!advanceRamp(now, current)) return
+        if (level == 1f) original = null
+        else handler.postDelayed(this, (window.nextBoundary(now) - now).coerceAtLeast(1L))
+    }
+
+    private fun updateTarget(now: Long, current: Float, wanted: Float) {
         if (wanted != target || (duration == 0L && current != wanted)) {
             from = current
             target = wanted
@@ -238,9 +258,6 @@ internal class GuidanceDucker(
             duration = if (restoring) 440L else 80L
             Log.i(TAG, "target=" + (target * 1000).toInt())
         }
-        if (!advanceRamp(now, current)) return
-        if (level == 1f) original = null
-        else handler.postDelayed(this, (window.nextBoundary(now) - now).coerceAtLeast(1L))
     }
 
     private fun advanceRamp(now: Long, current: Float): Boolean {

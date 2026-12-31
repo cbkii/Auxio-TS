@@ -4,6 +4,12 @@ Auxio-TS is one maintained local-music application for Android 10 TS18 and relat
 
 The app exposes the stock-compatible `com.tw.music.MusicActivity` entry component needed by supported launchers while preserving the genuine platform-signed stock `com.tw.music` package. Auxio-TS is not a stock-package replacement and does not require platform identity, a shared UID or signature spoofing.
 
+## First stable release · [Auxio-TS 26.12.2](https://github.com/cbkii/Auxio-TS/releases/latest)
+
+Install the signed app APK on an Android 10 arm64 head unit. Choose your Music folder and allow access. For spoken directions over music, pair with [Organic Maps In-Car 2.3.1](https://github.com/cbkii/organicmaps/releases/latest). In **Playback & audio → Navigation**, choose how much music to keep during guidance. The default is 12%. Speech completion restores the previous level without sending Play.
+
+If an older TESTING build has code `2100000000`, back up your data first. Moving to the current stable version requires a one-time, data-preserving downgrade with an installer that supports it. Stop if it offers to remove the app or clear its data.
+
 ## Supported artefacts
 
 | Artefact | Status | Purpose |

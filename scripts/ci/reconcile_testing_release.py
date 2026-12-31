@@ -163,7 +163,9 @@ def reconcile(repository, release_id, expected_group=''):
                 raise ValueError(f'{group}: invalid {key}')
         if (info.get('testing_package') != 'com.tw.media' or
                 info.get('testing_version_name') != '0.0.0-TS18-TESTING' or
-                info.get('testing_version_code') != '2100000000' or
+                not re.fullmatch(r'[1-9][0-9]{0,9}', info.get('testing_version_code', '')) or
+                int(info['testing_version_code']) > 2100000000 or
+                int(info['testing_version_code']) % 100 != 0 or
                 info.get('testing_abi') != 'arm64-v8a'):
             raise ValueError(f'{group}: unexpected APK package/version/ABI contract')
         pr = info.get('pr_number', '')

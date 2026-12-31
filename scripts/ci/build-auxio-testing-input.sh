@@ -23,6 +23,8 @@ timeout 40s keytool -genkeypair -noprompt -keyalg RSA -keysize 2048 -validity 2 
   -storepass "$storepass" -keypass "$storepass" \
   -dname 'CN=Temporary TESTING handoff,O=Auxio-TS,C=AU' >/dev/null
 timeout 30m bash scripts/bootstrap-dependencies.sh --profile release
+version_code="${TS18_TESTING_VERSION_CODE:?Latest stable version code required}"
+[[ "$version_code" =~ ^[1-9][0-9]{0,9}$ ]] && (( version_code < 2100000000 )) || exit 1
 export AUXIO_TS_TESTING_APK=1
 export GITHUB_SHA="$TESTING_SOURCE_SHA"
 export ORG_GRADLE_PROJECT_releaseStoreFile="$keystore"
@@ -41,7 +43,7 @@ tools="$ANDROID_SDK_ROOT/build-tools/36.0.0"
 actual="$("$tools/aapt" dump badging "$release" | head -n1)"
 grep -Fq "name='com.tw.media'" <<< "$actual"
 grep -Fq "versionName='0.0.0-TS18-TESTING'" <<< "$actual"
-grep -Fq "versionCode='2100000000'" <<< "$actual"
+grep -Fq "versionCode='$version_code'" <<< "$actual"
 abis="$(unzip -Z1 "$release" | sed -n -E 's#^lib/([^/]+)/.*#\1#p' | sort -u | paste -sd, -)"
 [[ "$abis" == arm64-v8a ]] || { echo "::error::Invalid ABI set: $abis"; exit 1; }
 cp "$release" "$destination/auxio-release.apk"
@@ -67,7 +69,7 @@ field() {
   field trigger_actor "${TESTING_TRIGGER_ACTOR:-${GITHUB_ACTOR:-}}"
   field testing_package com.tw.media
   field testing_version_name 0.0.0-TS18-TESTING
-  field testing_version_code 2100000000
+  field testing_version_code "$version_code"
   field testing_abi arm64-v8a
   field build_run_id "${GITHUB_RUN_ID:-}"
   field build_run_number "${GITHUB_RUN_NUMBER:-}"

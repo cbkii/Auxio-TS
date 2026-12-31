@@ -9,6 +9,7 @@ on:
       - ".github/workflows/testing-apk-*.yml"
       - "scripts/ci/build-auxio-testing-input.sh"
       - "scripts/ci/reconcile_testing_release.py"
+      - "scripts/ci/testing_version.py"
       - "scripts/ci/test_testing_*.py"
       - "app/build.gradle"
   push:
@@ -18,6 +19,7 @@ on:
       - ".github/workflows/testing-apk-*.yml"
       - "scripts/ci/build-auxio-testing-input.sh"
       - "scripts/ci/reconcile_testing_release.py"
+      - "scripts/ci/testing_version.py"
       - "scripts/ci/test_testing_*.py"
       - "app/build.gradle"
 
@@ -79,6 +81,7 @@ jobs:
         shell: bash
         env:
           TESTING_SOURCE_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+          TS18_TESTING_VERSION_CODE: "26120200"
           TESTING_SOURCE_KIND: contract
           TESTING_PR_NUMBER: ${{ github.event.pull_request.number || '' }}
           TESTING_PR_HEAD_SHA: ${{ github.event.pull_request.head.sha || '' }}
@@ -90,4 +93,4 @@ jobs:
           test -s "$RUNNER_TEMP/testing-input/auxio-release.apk"
           test -s "$RUNNER_TEMP/testing-input/auxio-debug.apk"
           grep -Fxq 'testing_package=com.tw.media' "$RUNNER_TEMP/testing-input/BUILD_INFO.txt"
-          grep -Fxq 'testing_version_code=2100000000' "$RUNNER_TEMP/testing-input/BUILD_INFO.txt"
+          grep -Fxq 'testing_version_code=26120200' "$RUNNER_TEMP/testing-input/BUILD_INFO.txt"
