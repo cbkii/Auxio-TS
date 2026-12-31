@@ -93,4 +93,45 @@ class GuidanceWindowTest {
         window.focus(1f, 1400)
         assertEquals(1f, gain(1400), 0f)
     }
+
+    @Test
+    fun missingGainReleasesOnObservedSpeechEndWithRoomForNextPart() {
+        window.focus(0.2f, 0)
+        assertFalse(window.playback(500, false))
+        assertTrue(window.playback(1287, true))
+        assertTrue(window.playback(2500, false))
+        assertFalse(window.playback(3100, false))
+        assertEquals(4000L, window.nextBoundary(3100))
+        assertTrue(window.playback(3928, true))
+        assertEquals(0.2f, gain(4300), 0f)
+        assertTrue(window.playback(5000, false))
+        assertEquals(1f, gain(6500), 0f)
+        assertFalse(window.playback(7000, true))
+    }
+
+    @Test
+    fun lateOrUnobservedSpeechCannotShortenAnotherSourceOrOverrideSignedLease() {
+        window.focus(0.2f, 0)
+        assertFalse(window.playback(4500, true))
+        assertFalse(window.playback(5200, false))
+        assertEquals(0.2f, gain(18000), 0f)
+        window.focus(1f, 19000)
+        assertFalse(window.observeFallback(19001))
+        window.focus(0.2f, 20000)
+        signal(20100)
+        assertFalse(window.playback(20300, true))
+        assertFalse(window.playback(20400, false))
+        signal(20500, 0, false)
+        assertEquals(1f, gain(20500), 0f)
+    }
+
+    @Test
+    fun gainBreaksEarlierOnsetPairing() {
+        signal(100)
+        window.focus(0.2f, 110)
+        window.focus(1f, 150)
+        window.focus(0.2f, 180)
+        signal(200, 0, false)
+        assertEquals(0.2f, gain(201), 0f)
+    }
 }

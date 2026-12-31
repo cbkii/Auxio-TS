@@ -28,15 +28,37 @@ internal class GuidanceWindow {
     private var lastStart = -1000L
     private var nativeStart = -1000L
     private var correlated = false
+    private var nativeSpeech = false
     private var nativeGain = 1f
 
     fun focus(gain: Float, now: Long) {
         nativeGain = gain
+        nativeSpeech = false
+        if (gain >= 1f) lastStart = -1000L
         // Android does not identify a duck requester. Pair only near the onset, never
         // just because a one-second heartbeat happened to arrive during another duck.
         nativeStart = now
         correlated = gain < 1f && guidanceEnd() > now && now - lastStart <= 500
         nativeUntil = if (gain >= 1f) 0L else if (correlated) guidanceEnd() else now + 20000
+    }
+
+    fun observeFallback(now: Long): Boolean =
+        !correlated && nativeUntil > now && guidanceEnd() <= now
+
+    // On TS18 the native GAIN can be missing even after speech stops. Only shorten
+    // this duck after a positive navigation speech observation near its onset.
+    // A gap between two synthesized parts can exceed a second.
+    fun playback(now: Long, speaking: Boolean): Boolean {
+        if (!observeFallback(now) || speaking == nativeSpeech) return false
+        val limit = nativeStart + 20000
+        if (speaking) {
+            if (nativeUntil == limit && now - nativeStart > 3500) return false
+            nativeUntil = limit
+        } else {
+            nativeUntil = minOf(limit, now + 1500)
+        }
+        nativeSpeech = speaking
+        return true
     }
 
     fun signal(slot: Int, stamp: Long, active: Boolean, nowNanos: Long): Boolean {
@@ -74,6 +96,10 @@ internal class GuidanceWindow {
 
     fun nextBoundary(now: Long): Long {
         val end = guidanceEnd()
-        return if (end > now) end else nativeUntil
+        return when {
+            end <= now -> nativeUntil
+            nativeUntil > now -> minOf(end, nativeUntil)
+            else -> end
+        }
     }
 }

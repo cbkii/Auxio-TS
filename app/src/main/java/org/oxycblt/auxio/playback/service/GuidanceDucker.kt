@@ -24,16 +24,22 @@ import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.content.pm.PermissionInfo
+import android.media.AudioAttributes
+import android.media.AudioManager
+import android.media.AudioPlaybackConfiguration
 import android.os.Build
 import android.os.Handler
 import android.os.SystemClock
 import android.util.Log
+import androidx.annotation.RequiresApi
 import androidx.core.content.ContextCompat
 import androidx.media3.common.Player
 import androidx.preference.PreferenceManager
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 
 /** Sole writer of the music player's focus gain. All callbacks run on the player's main looper. */
@@ -44,6 +50,8 @@ internal class GuidanceDucker(
     private val scope: CoroutineScope,
 ) : BroadcastReceiver(), Runnable {
     private val window = GuidanceWindow()
+    private val verification = Mutex()
+    private var stopObservation: (() -> Unit)? = null
     private var registered = false
     private var enabled = false
     private var preference = 0.12f
@@ -72,6 +80,7 @@ internal class GuidanceDucker(
     }
 
     fun release() {
+        stopObserving()
         handler.removeCallbacks(this)
         enabled = false
         if (registered) {
@@ -102,14 +111,16 @@ internal class GuidanceDucker(
         // Scope is cancelled on release. Recheck the signature off the playback looper
         // instead of retaining a trust result across a package replacement.
         scope.launch {
-            val percent = withContext(Dispatchers.IO) { trustedPercent() } ?: return@launch
-            if (
-                !registered ||
-                    !window.signal(slot, stamp, state == 1, SystemClock.elapsedRealtimeNanos())
-            )
-                return@launch
-            preference = percent / 100f
-            if (enabled) run()
+            verification.withLock {
+                val percent = withContext(Dispatchers.IO) { trustedPercent() } ?: return@withLock
+                if (
+                    !registered ||
+                        !window.signal(slot, stamp, state == 1, SystemClock.elapsedRealtimeNanos())
+                )
+                    return@withLock
+                preference = percent / 100f
+                if (enabled) run()
+            }
         }
     }
 
@@ -134,11 +145,57 @@ internal class GuidanceDucker(
 
     fun focus(gain: Float) {
         enabled = true
-        window.focus(gain, SystemClock.elapsedRealtime())
+        stopObserving()
+        val now = SystemClock.elapsedRealtime()
+        window.focus(gain, now)
+        if (Build.VERSION.SDK_INT >= 26 && window.observeFallback(now)) observePlayback()
         run()
     }
 
+    private fun stopObserving() {
+        stopObservation?.invoke()
+        stopObservation = null
+    }
+
+    // Only while an unpaired native duck is outstanding. Android provides an
+    // anonymous list of active attributes. Never inspect app IDs or media.
+    @RequiresApi(26)
+    private fun observePlayback() {
+        val audio = context.getSystemService(AudioManager::class.java) ?: return
+        val listener =
+            object : AudioManager.AudioPlaybackCallback() {
+                var open = true
+
+                override fun onPlaybackConfigChanged(configs: List<AudioPlaybackConfiguration>) {
+                    if (!open || !enabled) return
+                    val speaking =
+                        configs.any {
+                            it.audioAttributes.usage ==
+                                AudioAttributes.USAGE_ASSISTANCE_NAVIGATION_GUIDANCE &&
+                                it.audioAttributes.contentType ==
+                                    AudioAttributes.CONTENT_TYPE_SPEECH
+                        }
+                    if (window.playback(SystemClock.elapsedRealtime(), speaking))
+                        this@GuidanceDucker.run()
+                }
+            }
+        try {
+            audio.registerAudioPlaybackCallback(listener, handler)
+            stopObservation = {
+                listener.open = false
+                try {
+                    audio.unregisterAudioPlaybackCallback(listener)
+                } catch (_: RuntimeException) {
+                    Log.w(TAG, "playback callback already gone")
+                }
+            }
+        } catch (_: RuntimeException) {
+            Log.w(TAG, "focus timeout fallback")
+        }
+    }
+
     fun reset() {
+        stopObserving()
         enabled = false
         handler.removeCallbacks(this)
         window.focus(1f, SystemClock.elapsedRealtime())
@@ -153,11 +210,13 @@ internal class GuidanceDucker(
         handler.removeCallbacks(this)
         if (!enabled) return
         val now = SystemClock.elapsedRealtime()
+        if (!window.observeFallback(now)) stopObserving()
         val level = window.gain(now, preference)
         val current = player.volume
         if (original != null && current != applied) {
             // Never write a captured volume over a newer external choice.
             enabled = false
+            stopObserving()
             original = null
             target = 1f
             duration = 0L
