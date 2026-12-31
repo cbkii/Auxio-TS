@@ -67,4 +67,18 @@ class GuidanceWindowTest {
         assertEquals(1f, gain(25000), 0f)
         assertEquals(1f, GuidanceWindow().gain(1, 0.12f), 0f)
     }
+
+    @Test
+    fun cancellationEndsPairedDuckEvenWithoutGainAndHonoursSurvivingChannel() {
+        window.focus(0.2f, 50)
+        signal(100)
+        signal(200, 1)
+        signal(250, 1, false)
+        assertEquals(0.12f, gain(260), 0f)
+        signal(300, 0, false)
+        assertEquals(1f, gain(301), 0f)
+        window.focus(0.2f, 350)
+        signal(400, 1, false)
+        assertEquals(0.2f, gain(410), 0f)
+    }
 }

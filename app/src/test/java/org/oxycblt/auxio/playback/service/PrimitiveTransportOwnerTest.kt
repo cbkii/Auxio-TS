@@ -438,6 +438,27 @@ class PrimitiveTransportOwnerTest {
     }
 
     @Test
+    fun guidanceOverridesRatherThanMultipliesFocusAndDoesNotUndoNewGain() {
+        val main = shadowOf(Looper.getMainLooper())
+        val ducker = ReflectionHelpers.getField<GuidanceDucker>(holder, "ducker")
+        val window = ReflectionHelpers.getField<GuidanceWindow>(ducker, "window")
+        focus(AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK)
+        main.idleFor(10, TimeUnit.MILLISECONDS)
+        val stamp = android.os.SystemClock.elapsedRealtimeNanos()
+        assertTrue(window.signal(0, stamp, true, stamp))
+        ducker.run()
+        main.idleFor(160, TimeUnit.MILLISECONDS)
+        assertEquals(0.096f, gain, 0.001f)
+        focus(AudioManager.AUDIOFOCUS_GAIN)
+        main.idleFor(900, TimeUnit.MILLISECONDS)
+        assertEquals(0.096f, gain, 0.001f)
+        gain = 0.55f
+        main.idleFor(3000, TimeUnit.MILLISECONDS)
+        assertEquals(0.55f, gain, 0f)
+        assertTrue(playing)
+    }
+
+    @Test
     fun pauseCancelsPendingGainWithoutResumingPlayback() {
         val main = shadowOf(Looper.getMainLooper())
         focus(AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK)

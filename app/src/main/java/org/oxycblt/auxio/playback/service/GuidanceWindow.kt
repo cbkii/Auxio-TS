@@ -42,11 +42,14 @@ internal class GuidanceWindow {
                 nowNanos - stamp >= 2400000000L
         )
             return false
+        val now = nowNanos / 1000000
+        val paired = active || until[slot] > now
         latest[slot] = stamp
         until[slot] = if (active) stamp / 1000000 + 2400 else 0L
         // A correlated focus event must not hold attenuation indefinitely after a crash.
-        val now = nowNanos / 1000000
-        if (active && nativeUntil > now) nativeUntil = guidanceEnd()
+        // Also shorten it on cancellation without GAIN. An unpaired end cannot clear
+        // a newer independent duck from another source.
+        if (paired && nativeUntil > now) nativeUntil = guidanceEnd()
         return true
     }
 
