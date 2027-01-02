@@ -25,13 +25,17 @@ import android.media.audiofx.AudioEffect
 import android.net.Uri
 import android.os.Looper
 import androidx.media3.common.C
+import androidx.media3.common.FlagSet
+import androidx.media3.common.Format
 import androidx.media3.common.MediaItem
+import androidx.media3.common.MimeTypes
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.Timeline
 import androidx.media3.common.audio.AudioProcessor
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.RendererCapabilities
 import androidx.media3.exoplayer.source.ShuffleOrder
 import java.lang.reflect.Method
 import java.lang.reflect.Proxy
@@ -81,6 +85,7 @@ class PrimitiveTransportOwnerTest {
     private var playing = true
     private var forwardFocusCommands = false
     private var prepares = 0
+    private var stops = 0
     private var replaced = 0
     private var engineRepeat = Player.REPEAT_MODE_OFF
     private var playbackState = Player.STATE_READY
@@ -234,6 +239,11 @@ class PrimitiveTransportOwnerTest {
                         position = if (value == C.TIME_UNSET) 0 else value
                         null
                     }
+                    "stop" -> {
+                        stops++
+                        playbackState = Player.STATE_IDLE
+                        null
+                    }
                     "prepare" -> {
                         prepares++
                         null
@@ -378,6 +388,87 @@ class PrimitiveTransportOwnerTest {
                 "focusChangeListener",
             )
             .onAudioFocusChange(event)
+    }
+
+    @Test
+    fun onlySupportedClearFlacOnAndroidTenUsesTheTolerantDecoder() {
+        val flac = Format.Builder().setSampleMimeType(MimeTypes.AUDIO_FLAC).build()
+        val supported = RendererCapabilities.create(C.FORMAT_HANDLED)
+        assertTrue(preferFlacExtension(29, flac) { supported })
+        assertFalse(
+            preferFlacExtension(29, flac) { RendererCapabilities.create(C.FORMAT_UNSUPPORTED_TYPE) }
+        )
+        assertFalse(preferFlacExtension(30, flac) { error("unexpected decoder probe") })
+        val encrypted = flac.buildUpon().setCryptoType(C.CRYPTO_TYPE_FRAMEWORK).build()
+        assertFalse(preferFlacExtension(29, encrypted) { error("protected") })
+        for (mime in listOf(MimeTypes.AUDIO_MPEG, MimeTypes.AUDIO_AAC, MimeTypes.AUDIO_ALAC)) {
+            val other = flac.buildUpon().setSampleMimeType(mime).build()
+            assertFalse(preferFlacExtension(29, other) { error("non-FLAC") })
+        }
+    }
+
+    private fun simulateOutputStall() {
+        val player = ReflectionHelpers.getField<ExoPlayer>(holder, "player")
+        val event =
+            Player.Events(FlagSet.Builder().add(Player.EVENT_PLAYBACK_STATE_CHANGED).build())
+        val main = shadowOf(Looper.getMainLooper())
+        repeat(14) {
+            playbackState = Player.STATE_READY
+            holder.onEvents(player, event)
+            main.idleFor(110, TimeUnit.MILLISECONDS)
+            playbackState = Player.STATE_BUFFERING
+            holder.onEvents(player, event)
+            main.idleFor(10, TimeUnit.MILLISECONDS)
+        }
+    }
+
+    @Test
+    fun outputLoopReopensOnceAtTheSamePositionAndDoesNotSkip() {
+        val item = items[index]
+        simulateOutputStall()
+        assertEquals(1, stops)
+        assertEquals(1, prepares)
+        assertSame(item, items[index])
+        assertEquals(2300L, position)
+        assertTrue(playing)
+        assertTrue(holder.isAudioFocusHeld)
+        simulateOutputStall()
+        assertEquals(1, stops)
+        assertEquals(1, prepares)
+        assertFalse(playing)
+        assertFalse(holder.isAudioFocusHeld)
+        assertEquals(0, skipsOnFailure)
+        assertSame(item, items[index])
+    }
+
+    @Test
+    fun rebufferingCannotOverrideExplicitPauseOrInterruptedFocus() {
+        forwardFocusCommands = true
+        focus(AudioManager.AUDIOFOCUS_LOSS_TRANSIENT)
+        assertFalse(playing)
+        simulateOutputStall()
+        holder.playing(false)
+        focus(AudioManager.AUDIOFOCUS_GAIN)
+        simulateOutputStall()
+        assertEquals(0, prepares)
+        assertEquals(0, stops)
+        assertFalse(playing)
+        assertFalse(holder.isAudioFocusHeld)
+    }
+
+    @Test
+    fun suppressionDoesNotRenewAStalledOutputsRetryBudget() {
+        simulateOutputStall()
+        val player = ReflectionHelpers.getField<ExoPlayer>(holder, "player")
+        holder.onEvents(
+            player,
+            Player.Events(
+                FlagSet.Builder().add(Player.EVENT_PLAYBACK_SUPPRESSION_REASON_CHANGED).build()
+            ),
+        )
+        simulateOutputStall()
+        assertEquals(1, prepares)
+        assertFalse(playing)
     }
 
     @Test

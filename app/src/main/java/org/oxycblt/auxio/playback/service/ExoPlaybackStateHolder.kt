@@ -32,14 +32,17 @@ import androidx.media.AudioFocusRequestCompat
 import androidx.media.AudioManagerCompat
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
+import androidx.media3.common.Format
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
+import androidx.media3.common.MimeTypes
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.decoder.ffmpeg.FfmpegAudioRenderer
 import androidx.media3.exoplayer.BaseRenderer
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.RendererCapabilities
 import androidx.media3.exoplayer.RenderersFactory
 import androidx.media3.exoplayer.analytics.AnalyticsListener
 import androidx.media3.exoplayer.audio.DefaultAudioSink
@@ -100,6 +103,16 @@ import org.oxycblt.musikr.MusicParent
 import org.oxycblt.musikr.Song
 import timber.log.Timber as L
 
+// Android 10's FLAC decoder can wedge on malformed residuals. The bundled FFmpeg
+// renderer discards just the invalid buffer. Check the actual decoder and sink first.
+@OptIn(UnstableApi::class)
+internal fun preferFlacExtension(sdk: Int, format: Format, support: (Format) -> Int): Boolean =
+    sdk == 29 &&
+        format.sampleMimeType == MimeTypes.AUDIO_FLAC &&
+        format.cryptoType == C.CRYPTO_TYPE_NONE &&
+        format.drmInitData == null &&
+        RendererCapabilities.getFormatSupport(support(format)) == C.FORMAT_HANDLED
+
 @OptIn(UnstableApi::class)
 class ExoPlaybackStateHolder(
     private val context: Context,
@@ -139,6 +152,7 @@ class ExoPlaybackStateHolder(
     private var homePlayExpiry: Job? = null
     private var openAudioEffectSession = C.AUDIO_SESSION_ID_UNSET
     private var advancingAudioSinceError = false
+    private val stallRecovery = AudioStallRecovery()
     private val audioManager = context.getSystemService(AudioManager::class.java)
     private val mainHandler = Handler(Looper.getMainLooper())
     private val ducker = GuidanceDucker(context, player, mainHandler, mainScope)
@@ -1789,7 +1803,10 @@ class ExoPlaybackStateHolder(
     }
 
     override fun playing(playing: Boolean) {
-        if (!pauseFromAudioFocus) persistenceGeneration.incrementAndGet()
+        if (!pauseFromAudioFocus) {
+            persistenceGeneration.incrementAndGet()
+            if (!playing) stallRecovery.reset()
+        }
         transportCommandId += 1
         traceTransport("direction")
         clearHomePlay()
@@ -2482,6 +2499,7 @@ class ExoPlaybackStateHolder(
 
     override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
         super<Player.Listener>.onMediaItemTransition(mediaItem, reason)
+        stallRecovery.reset()
         if (queueCommitInProgress) return
         persistenceGeneration.incrementAndGet()
 
@@ -2503,8 +2521,26 @@ class ExoPlaybackStateHolder(
         }
     }
 
+    override fun onPositionDiscontinuity(
+        oldPosition: Player.PositionInfo,
+        newPosition: Player.PositionInfo,
+        reason: Int,
+    ) {
+        // All seek paths, including same-item Previous and rewinds. A decoder time
+        // correction after recovery is not a new attempt.
+        if (reason == Player.DISCONTINUITY_REASON_SEEK) stallRecovery.reset()
+    }
+
     override fun onEvents(player: Player, events: Player.Events) {
         super<Player.Listener>.onEvents(player, events)
+        if (
+            events.containsAny(
+                Player.EVENT_PLAY_WHEN_READY_CHANGED,
+                Player.EVENT_PLAYBACK_SUPPRESSION_REASON_CHANGED,
+            )
+        ) {
+            stallRecovery.interrupt()
+        }
         if (queueCommitInProgress) return
 
         PlaybackReadinessPolicy.fromPlayer(
@@ -2524,6 +2560,49 @@ class ExoPlaybackStateHolder(
             L.d("Player state changed, must synchronize state")
             playbackManager.ack(this, StateAck.ProgressionChanged)
         }
+        if (
+            events.contains(Player.EVENT_PLAYBACK_STATE_CHANGED) &&
+                player.playbackState == Player.STATE_BUFFERING
+        ) {
+            recoverStalledOutput()
+        }
+    }
+
+    private fun canRecoverOutput() =
+        !released &&
+            !queueCommitInProgress &&
+            player.playWhenReady &&
+            hasAudioFocus &&
+            !focusInterrupted &&
+            player.playbackSuppressionReason == Player.PLAYBACK_SUPPRESSION_REASON_NONE &&
+            player.playerError == null &&
+            player.currentMediaItem != null &&
+            homePlayGate.expiresAt == null &&
+            pendingPrimitiveTarget == null &&
+            rawFastResumePendingNavigation == null &&
+            currentRestoreJob?.isActive != true
+
+    private fun recoverStalledOutput() {
+        val action =
+            stallRecovery.buffering(
+                android.os.SystemClock.elapsedRealtime(),
+                player.currentPosition,
+                canRecoverOutput(),
+            )
+        if (action == AudioStallRecovery.Action.NONE) return
+        android.util.Log.w(
+            "TS18Media",
+            "output_stall action=$action bufferedMs=${player.totalBufferedDuration}",
+        )
+        if (action == AudioStallRecovery.Action.PAUSE) {
+            playing(false)
+            return
+        }
+        // stop releases the wedged pipeline but preserves playlist, position and playWhenReady.
+        // A same-position seek can be ignored by Media3. Never issue play, skip or reclaim focus.
+        advancingAudioSinceError = false
+        player.stop()
+        if (canRecoverOutput() && player.playbackState == Player.STATE_IDLE) player.prepare()
     }
 
     override fun onPlayerError(error: PlaybackException) {
@@ -3498,20 +3577,35 @@ class ExoPlaybackStateHolder(
     ) {
         fun create(): ExoPlaybackStateHolder {
             val audioRenderer = RenderersFactory { handler, _, audioListener, _, _ ->
+                val extension = FfmpegAudioRenderer(handler, audioListener, replayGainProcessor)
                 val platformRenderer =
-                    MediaCodecAudioRenderer(
-                        context,
-                        MediaCodecSelector.DEFAULT,
-                        handler,
-                        audioListener,
-                        DefaultAudioSink.Builder(context)
-                            .setAudioProcessors(arrayOf(replayGainProcessor))
-                            .build(),
-                    )
-                arrayOf<BaseRenderer>(
-                    platformRenderer,
-                    FfmpegAudioRenderer(handler, audioListener, replayGainProcessor),
-                )
+                    object :
+                        MediaCodecAudioRenderer(
+                            context,
+                            MediaCodecSelector.DEFAULT,
+                            handler,
+                            audioListener,
+                            DefaultAudioSink.Builder(context)
+                                .setAudioProcessors(arrayOf(replayGainProcessor))
+                                .build(),
+                        ) {
+                        override fun supportsFormat(
+                            mediaCodecSelector: MediaCodecSelector,
+                            format: Format,
+                        ): Int {
+                            if (
+                                preferFlacExtension(
+                                    android.os.Build.VERSION.SDK_INT,
+                                    format,
+                                    extension::supportsFormat,
+                                )
+                            ) {
+                                return RendererCapabilities.create(C.FORMAT_UNSUPPORTED_SUBTYPE)
+                            }
+                            return super.supportsFormat(mediaCodecSelector, format)
+                        }
+                    }
+                arrayOf<BaseRenderer>(platformRenderer, extension)
             }
 
             val exoPlayer =
