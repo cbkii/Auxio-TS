@@ -43,7 +43,13 @@ class ImmediateLaneArchitectureTest {
         assertTrue(source.contains("MediaCodecAudioRenderer("))
         // Media3 breaks capability ties by array order, not constructor order.
         assertTrue(source.contains("arrayOf<BaseRenderer>(platformRenderer, extension)"))
-        assertTrue(source.contains("return super.supportsFormat(mediaCodecSelector, format)"))
+        val overrideBody =
+            source
+                .substringAfter("override fun supportsFormat(")
+                .substringBefore("arrayOf<BaseRenderer>")
+        assertTrue(overrideBody.contains("preferFlacExtension("))
+        assertTrue(overrideBody.contains("extension::supportsFormat"))
+        assertTrue(overrideBody.contains("return super.supportsFormat(mediaCodecSelector, format)"))
         assertTrue(source.contains(".setAudioProcessors(arrayOf(replayGainProcessor))"))
         assertTrue(
             source.contains("FfmpegAudioRenderer(handler, audioListener, replayGainProcessor)")

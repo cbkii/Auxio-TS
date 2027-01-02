@@ -38,14 +38,18 @@ internal class AudioStallRecovery {
     private var entries = 0
     private var retriedAtMs: Long? = null
 
-    fun reset() {
+    fun interrupt() {
         entries = 0
+    }
+
+    fun reset() {
+        interrupt()
         retriedAtMs = null
     }
 
     fun buffering(timeMs: Long, positionMs: Long, eligible: Boolean): Action {
-        if (!eligible || positionMs <= 0) {
-            entries = 0
+        if (!eligible || positionMs < 0) {
+            interrupt()
             return Action.NONE
         }
         if (entries == 0 || timeMs - lastMs !in 0L..500L || abs(positionMs - anchorMs) > 40L) {

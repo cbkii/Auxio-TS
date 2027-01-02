@@ -61,14 +61,29 @@ class AudioStallRecoveryTest {
     fun newItemOrExplicitSeekDoesNotInheritStallOrRetry() {
         assertEquals(listOf(Action.REPREPARE), burst(0))
         recovery.reset()
-        repeat(13) { recovery.buffering(2000L + it * 120L, 237840L, true) }
+        assertEquals(listOf(Action.REPREPARE), burst(2000))
         recovery.reset()
-        assertEquals(listOf(Action.REPREPARE), burst(3560))
+        repeat(13) { recovery.buffering(4000L + it * 120L, 237840L, true) }
+        recovery.reset()
+        assertEquals(Action.NONE, recovery.buffering(5560L, 237840L, true))
     }
 
     @Test
     fun laterIndependentStallAfterSustainedProgressCanRecover() {
         assertEquals(listOf(Action.REPREPARE), burst(0))
         assertEquals(listOf(Action.REPREPARE), burst(20000, 253040))
+    }
+
+    @Test
+    fun zeroIsAValidPlaybackPositionButNegativeIsNot() {
+        assertEquals(emptyList<Action>(), burst(0, -1))
+        assertEquals(listOf(Action.REPREPARE), burst(2000, 0))
+    }
+
+    @Test
+    fun temporaryInterruptionDoesNotRenewTheRetryBudget() {
+        assertEquals(listOf(Action.REPREPARE), burst(0))
+        assertEquals(Action.NONE, recovery.buffering(1780L, 237840L, false))
+        assertEquals(listOf(Action.PAUSE), burst(2000))
     }
 }

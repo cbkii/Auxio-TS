@@ -1803,7 +1803,10 @@ class ExoPlaybackStateHolder(
     }
 
     override fun playing(playing: Boolean) {
-        if (!pauseFromAudioFocus) persistenceGeneration.incrementAndGet()
+        if (!pauseFromAudioFocus) {
+            persistenceGeneration.incrementAndGet()
+            if (!playing) stallRecovery.reset()
+        }
         transportCommandId += 1
         traceTransport("direction")
         clearHomePlay()
@@ -1840,7 +1843,6 @@ class ExoPlaybackStateHolder(
     }
 
     override fun seekTo(positionMs: Long) {
-        stallRecovery.reset()
         persistenceGeneration.incrementAndGet()
         transportCommandId += 1
         traceTransport("seek")
@@ -2519,6 +2521,16 @@ class ExoPlaybackStateHolder(
         }
     }
 
+    override fun onPositionDiscontinuity(
+        oldPosition: Player.PositionInfo,
+        newPosition: Player.PositionInfo,
+        reason: Int,
+    ) {
+        // All seek paths, including same-item Previous and rewinds. A decoder time
+        // correction after recovery is not a new attempt.
+        if (reason == Player.DISCONTINUITY_REASON_SEEK) stallRecovery.reset()
+    }
+
     override fun onEvents(player: Player, events: Player.Events) {
         super<Player.Listener>.onEvents(player, events)
         if (
@@ -2527,7 +2539,7 @@ class ExoPlaybackStateHolder(
                 Player.EVENT_PLAYBACK_SUPPRESSION_REASON_CHANGED,
             )
         ) {
-            stallRecovery.reset()
+            stallRecovery.interrupt()
         }
         if (queueCommitInProgress) return
 

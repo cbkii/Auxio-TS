@@ -443,15 +443,32 @@ class PrimitiveTransportOwnerTest {
 
     @Test
     fun rebufferingCannotOverrideExplicitPauseOrInterruptedFocus() {
-        ReflectionHelpers.setField(holder, "focusInterrupted", true)
+        forwardFocusCommands = true
+        focus(AudioManager.AUDIOFOCUS_LOSS_TRANSIENT)
+        assertFalse(playing)
         simulateOutputStall()
-        ReflectionHelpers.setField(holder, "focusInterrupted", false)
         holder.playing(false)
+        focus(AudioManager.AUDIOFOCUS_GAIN)
         simulateOutputStall()
         assertEquals(0, prepares)
         assertEquals(0, stops)
         assertFalse(playing)
         assertFalse(holder.isAudioFocusHeld)
+    }
+
+    @Test
+    fun suppressionDoesNotRenewAStalledOutputsRetryBudget() {
+        simulateOutputStall()
+        val player = ReflectionHelpers.getField<ExoPlayer>(holder, "player")
+        holder.onEvents(
+            player,
+            Player.Events(
+                FlagSet.Builder().add(Player.EVENT_PLAYBACK_SUPPRESSION_REASON_CHANGED).build()
+            ),
+        )
+        simulateOutputStall()
+        assertEquals(1, prepares)
+        assertFalse(playing)
     }
 
     @Test
