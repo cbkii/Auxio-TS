@@ -42,7 +42,9 @@ import androidx.media3.exoplayer.BaseRenderer
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.RenderersFactory
 import androidx.media3.exoplayer.analytics.AnalyticsListener
+import androidx.media3.exoplayer.audio.AudioTrackAudioOutputProvider
 import androidx.media3.exoplayer.audio.DefaultAudioSink
+import androidx.media3.exoplayer.audio.DefaultAudioTrackBufferSizeProvider
 import androidx.media3.exoplayer.audio.MediaCodecAudioRenderer
 import androidx.media3.exoplayer.mediacodec.MediaCodecSelector
 import androidx.media3.exoplayer.source.MediaSource
@@ -139,6 +141,7 @@ class ExoPlaybackStateHolder(
     private var homePlayExpiry: Job? = null
     private var openAudioEffectSession = C.AUDIO_SESSION_ID_UNSET
     private var advancingAudioSinceError = false
+    private val stallRecovery = AudioStallRecovery()
     private val audioManager = context.getSystemService(AudioManager::class.java)
     private val mainHandler = Handler(Looper.getMainLooper())
     private val ducker = GuidanceDucker(context, player, mainHandler, mainScope)
@@ -1826,6 +1829,7 @@ class ExoPlaybackStateHolder(
     }
 
     override fun seekTo(positionMs: Long) {
+        stallRecovery.reset()
         persistenceGeneration.incrementAndGet()
         transportCommandId += 1
         traceTransport("seek")
@@ -2482,6 +2486,7 @@ class ExoPlaybackStateHolder(
 
     override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
         super<Player.Listener>.onMediaItemTransition(mediaItem, reason)
+        stallRecovery.reset()
         if (queueCommitInProgress) return
         persistenceGeneration.incrementAndGet()
 
@@ -2505,6 +2510,14 @@ class ExoPlaybackStateHolder(
 
     override fun onEvents(player: Player, events: Player.Events) {
         super<Player.Listener>.onEvents(player, events)
+        if (
+            events.containsAny(
+                Player.EVENT_PLAY_WHEN_READY_CHANGED,
+                Player.EVENT_PLAYBACK_SUPPRESSION_REASON_CHANGED,
+            )
+        ) {
+            stallRecovery.reset()
+        }
         if (queueCommitInProgress) return
 
         PlaybackReadinessPolicy.fromPlayer(
@@ -2524,6 +2537,49 @@ class ExoPlaybackStateHolder(
             L.d("Player state changed, must synchronize state")
             playbackManager.ack(this, StateAck.ProgressionChanged)
         }
+        if (
+            events.contains(Player.EVENT_PLAYBACK_STATE_CHANGED) &&
+                player.playbackState == Player.STATE_BUFFERING
+        ) {
+            recoverStalledOutput()
+        }
+    }
+
+    private fun canRecoverOutput() =
+        !released &&
+            !queueCommitInProgress &&
+            player.playWhenReady &&
+            hasAudioFocus &&
+            !focusInterrupted &&
+            player.playbackSuppressionReason == Player.PLAYBACK_SUPPRESSION_REASON_NONE &&
+            player.playerError == null &&
+            player.currentMediaItem != null &&
+            homePlayGate.expiresAt == null &&
+            pendingPrimitiveTarget == null &&
+            rawFastResumePendingNavigation == null &&
+            currentRestoreJob?.isActive != true
+
+    private fun recoverStalledOutput() {
+        val action =
+            stallRecovery.buffering(
+                android.os.SystemClock.elapsedRealtime(),
+                player.currentPosition,
+                canRecoverOutput(),
+            )
+        if (action == AudioStallRecovery.Action.NONE) return
+        android.util.Log.w(
+            "TS18Media",
+            "output_stall action=$action bufferedMs=${player.totalBufferedDuration}",
+        )
+        if (action == AudioStallRecovery.Action.PAUSE) {
+            playing(false)
+            return
+        }
+        // stop releases the wedged pipeline but preserves playlist, position and playWhenReady.
+        // A same-position seek can be ignored by Media3. Never issue play, skip or reclaim focus.
+        advancingAudioSinceError = false
+        player.stop()
+        if (canRecoverOutput() && player.playbackState == Player.STATE_IDLE) player.prepare()
     }
 
     override fun onPlayerError(error: PlaybackException) {
@@ -3498,19 +3554,31 @@ class ExoPlaybackStateHolder(
     ) {
         fun create(): ExoPlaybackStateHolder {
             val audioRenderer = RenderersFactory { handler, _, audioListener, _, _ ->
+                // Give local PCM the 500 ms underrun margin used by newer Media3 versions.
+                val buffers =
+                    DefaultAudioTrackBufferSizeProvider.Builder()
+                        .setMinPcmBufferDurationUs(500_000)
+                        .build()
+                fun sink() =
+                    DefaultAudioSink.Builder(context)
+                        .setAudioOutputProvider(
+                            AudioTrackAudioOutputProvider.Builder(context)
+                                .setAudioTrackBufferSizeProvider(buffers)
+                                .build()
+                        )
+                        .setAudioProcessors(arrayOf(replayGainProcessor))
+                        .build()
                 val platformRenderer =
                     MediaCodecAudioRenderer(
                         context,
                         MediaCodecSelector.DEFAULT,
                         handler,
                         audioListener,
-                        DefaultAudioSink.Builder(context)
-                            .setAudioProcessors(arrayOf(replayGainProcessor))
-                            .build(),
+                        sink(),
                     )
                 arrayOf<BaseRenderer>(
                     platformRenderer,
-                    FfmpegAudioRenderer(handler, audioListener, replayGainProcessor),
+                    FfmpegAudioRenderer(handler, audioListener, sink()),
                 )
             }
 

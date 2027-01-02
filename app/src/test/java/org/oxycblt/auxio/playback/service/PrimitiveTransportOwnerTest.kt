@@ -30,6 +30,7 @@ import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.Timeline
 import androidx.media3.common.audio.AudioProcessor
+import androidx.media3.common.util.FlagSet
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.ShuffleOrder
@@ -81,6 +82,7 @@ class PrimitiveTransportOwnerTest {
     private var playing = true
     private var forwardFocusCommands = false
     private var prepares = 0
+    private var stops = 0
     private var replaced = 0
     private var engineRepeat = Player.REPEAT_MODE_OFF
     private var playbackState = Player.STATE_READY
@@ -234,6 +236,11 @@ class PrimitiveTransportOwnerTest {
                         position = if (value == C.TIME_UNSET) 0 else value
                         null
                     }
+                    "stop" -> {
+                        stops++
+                        playbackState = Player.STATE_IDLE
+                        null
+                    }
                     "prepare" -> {
                         prepares++
                         null
@@ -378,6 +385,53 @@ class PrimitiveTransportOwnerTest {
                 "focusChangeListener",
             )
             .onAudioFocusChange(event)
+    }
+
+    private fun simulateOutputStall() {
+        val player = ReflectionHelpers.getField<ExoPlayer>(holder, "player")
+        val event =
+            Player.Events(FlagSet.Builder().add(Player.EVENT_PLAYBACK_STATE_CHANGED).build())
+        val main = shadowOf(Looper.getMainLooper())
+        repeat(14) {
+            playbackState = Player.STATE_READY
+            holder.onEvents(player, event)
+            main.idleFor(110, TimeUnit.MILLISECONDS)
+            playbackState = Player.STATE_BUFFERING
+            holder.onEvents(player, event)
+            main.idleFor(10, TimeUnit.MILLISECONDS)
+        }
+    }
+
+    @Test
+    fun outputLoopReopensOnceAtTheSamePositionAndDoesNotSkip() {
+        val item = items[index]
+        simulateOutputStall()
+        assertEquals(1, stops)
+        assertEquals(1, prepares)
+        assertSame(item, items[index])
+        assertEquals(2300L, position)
+        assertTrue(playing)
+        assertTrue(holder.isAudioFocusHeld)
+        simulateOutputStall()
+        assertEquals(1, stops)
+        assertEquals(1, prepares)
+        assertFalse(playing)
+        assertFalse(holder.isAudioFocusHeld)
+        assertEquals(0, skipsOnFailure)
+        assertSame(item, items[index])
+    }
+
+    @Test
+    fun rebufferingCannotOverrideExplicitPauseOrInterruptedFocus() {
+        ReflectionHelpers.setField(holder, "focusInterrupted", true)
+        simulateOutputStall()
+        ReflectionHelpers.setField(holder, "focusInterrupted", false)
+        holder.playing(false)
+        simulateOutputStall()
+        assertEquals(0, prepares)
+        assertEquals(0, stops)
+        assertFalse(playing)
+        assertFalse(holder.isAudioFocusHeld)
     }
 
     @Test
