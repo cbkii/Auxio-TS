@@ -32,7 +32,7 @@ class ImmediateLaneArchitectureTest {
         }
 
     @Test
-    fun `playback prefers platform decoding before the FFmpeg fallback`() {
+    fun `playback keeps the platform first with a guarded FLAC exception`() {
         val source =
             root
                 .resolve(
@@ -40,11 +40,10 @@ class ImmediateLaneArchitectureTest {
                         "ExoPlaybackStateHolder.kt"
                 )
                 .readText()
-        val platformRenderer = source.indexOf("MediaCodecAudioRenderer(")
-        val ffmpegRenderer = source.indexOf("FfmpegAudioRenderer(")
-
-        assertTrue(platformRenderer >= 0, "platform renderer is missing")
-        assertTrue(ffmpegRenderer > platformRenderer, "FFmpeg must remain a fallback renderer")
+        assertTrue(source.contains("MediaCodecAudioRenderer("))
+        // Media3 breaks capability ties by array order, not constructor order.
+        assertTrue(source.contains("arrayOf<BaseRenderer>(platformRenderer, extension)"))
+        assertTrue(source.contains("return super.supportsFormat(mediaCodecSelector, format)"))
         assertTrue(source.contains(".setAudioProcessors(arrayOf(replayGainProcessor))"))
         assertTrue(
             source.contains("FfmpegAudioRenderer(handler, audioListener, replayGainProcessor)")

@@ -32,19 +32,20 @@ import androidx.media.AudioFocusRequestCompat
 import androidx.media.AudioManagerCompat
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
+import androidx.media3.common.Format
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
+import androidx.media3.common.MimeTypes
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.decoder.ffmpeg.FfmpegAudioRenderer
 import androidx.media3.exoplayer.BaseRenderer
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.RendererCapabilities
 import androidx.media3.exoplayer.RenderersFactory
 import androidx.media3.exoplayer.analytics.AnalyticsListener
-import androidx.media3.exoplayer.audio.AudioTrackAudioOutputProvider
 import androidx.media3.exoplayer.audio.DefaultAudioSink
-import androidx.media3.exoplayer.audio.DefaultAudioTrackBufferSizeProvider
 import androidx.media3.exoplayer.audio.MediaCodecAudioRenderer
 import androidx.media3.exoplayer.mediacodec.MediaCodecSelector
 import androidx.media3.exoplayer.source.MediaSource
@@ -101,6 +102,16 @@ import org.oxycblt.musikr.Library
 import org.oxycblt.musikr.MusicParent
 import org.oxycblt.musikr.Song
 import timber.log.Timber as L
+
+// Android 10's FLAC decoder can wedge on malformed residuals. The bundled FFmpeg
+// renderer discards just the invalid buffer. Check the actual decoder and sink first.
+@OptIn(UnstableApi::class)
+internal fun preferFlacExtension(sdk: Int, format: Format, support: (Format) -> Int): Boolean =
+    sdk == 29 &&
+        format.sampleMimeType == MimeTypes.AUDIO_FLAC &&
+        format.cryptoType == C.CRYPTO_TYPE_NONE &&
+        format.drmInitData == null &&
+        RendererCapabilities.getFormatSupport(support(format)) == C.FORMAT_HANDLED
 
 @OptIn(UnstableApi::class)
 class ExoPlaybackStateHolder(
@@ -3554,32 +3565,35 @@ class ExoPlaybackStateHolder(
     ) {
         fun create(): ExoPlaybackStateHolder {
             val audioRenderer = RenderersFactory { handler, _, audioListener, _, _ ->
-                // Give local PCM the 500 ms underrun margin used by newer Media3 versions.
-                val buffers =
-                    DefaultAudioTrackBufferSizeProvider.Builder()
-                        .setMinPcmBufferDurationUs(500_000)
-                        .build()
-                fun sink() =
-                    DefaultAudioSink.Builder(context)
-                        .setAudioOutputProvider(
-                            AudioTrackAudioOutputProvider.Builder(context)
-                                .setAudioTrackBufferSizeProvider(buffers)
-                                .build()
-                        )
-                        .setAudioProcessors(arrayOf(replayGainProcessor))
-                        .build()
+                val extension = FfmpegAudioRenderer(handler, audioListener, replayGainProcessor)
                 val platformRenderer =
-                    MediaCodecAudioRenderer(
-                        context,
-                        MediaCodecSelector.DEFAULT,
-                        handler,
-                        audioListener,
-                        sink(),
-                    )
-                arrayOf<BaseRenderer>(
-                    platformRenderer,
-                    FfmpegAudioRenderer(handler, audioListener, sink()),
-                )
+                    object :
+                        MediaCodecAudioRenderer(
+                            context,
+                            MediaCodecSelector.DEFAULT,
+                            handler,
+                            audioListener,
+                            DefaultAudioSink.Builder(context)
+                                .setAudioProcessors(arrayOf(replayGainProcessor))
+                                .build(),
+                        ) {
+                        override fun supportsFormat(
+                            mediaCodecSelector: MediaCodecSelector,
+                            format: Format,
+                        ): Int {
+                            if (
+                                preferFlacExtension(
+                                    android.os.Build.VERSION.SDK_INT,
+                                    format,
+                                    extension::supportsFormat,
+                                )
+                            ) {
+                                return RendererCapabilities.create(C.FORMAT_UNSUPPORTED_SUBTYPE)
+                            }
+                            return super.supportsFormat(mediaCodecSelector, format)
+                        }
+                    }
+                arrayOf<BaseRenderer>(platformRenderer, extension)
             }
 
             val exoPlayer =

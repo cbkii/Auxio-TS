@@ -25,7 +25,9 @@ import android.media.audiofx.AudioEffect
 import android.net.Uri
 import android.os.Looper
 import androidx.media3.common.C
+import androidx.media3.common.Format
 import androidx.media3.common.MediaItem
+import androidx.media3.common.MimeTypes
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.Timeline
@@ -33,6 +35,7 @@ import androidx.media3.common.audio.AudioProcessor
 import androidx.media3.common.util.FlagSet
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.RendererCapabilities
 import androidx.media3.exoplayer.source.ShuffleOrder
 import java.lang.reflect.Method
 import java.lang.reflect.Proxy
@@ -385,6 +388,23 @@ class PrimitiveTransportOwnerTest {
                 "focusChangeListener",
             )
             .onAudioFocusChange(event)
+    }
+
+    @Test
+    fun onlySupportedClearFlacOnAndroidTenUsesTheTolerantDecoder() {
+        val flac = Format.Builder().setSampleMimeType(MimeTypes.AUDIO_FLAC).build()
+        val supported = RendererCapabilities.create(C.FORMAT_HANDLED)
+        assertTrue(preferFlacExtension(29, flac) { supported })
+        assertFalse(
+            preferFlacExtension(29, flac) { RendererCapabilities.create(C.FORMAT_UNSUPPORTED_TYPE) }
+        )
+        assertFalse(preferFlacExtension(30, flac) { error("unexpected decoder probe") })
+        val encrypted = flac.buildUpon().setCryptoType(C.CRYPTO_TYPE_FRAMEWORK).build()
+        assertFalse(preferFlacExtension(29, encrypted) { error("protected") })
+        for (mime in listOf(MimeTypes.AUDIO_MPEG, MimeTypes.AUDIO_AAC, MimeTypes.AUDIO_ALAC)) {
+            val other = flac.buildUpon().setSampleMimeType(mime).build()
+            assertFalse(preferFlacExtension(29, other) { error("non-FLAC") })
+        }
     }
 
     private fun simulateOutputStall() {
